@@ -159,8 +159,12 @@ def test_confirmation_list_confirms_runs_and_the_gate_refuses_without_output(clo
         IMF, "intl-oecd", "intl-wdi"}
     assert all(s["non_null"] <= s["rows"] for s in run["series"])
     gate = demand["license_gate"]
-    # #002's lineage has two no_outflow sources: the whole package is refused, nothing is copied out.
-    assert gate["status"] == "refused" and gate["code"] == "no_outflow" and "intl-oecd" in gate["sources"]
+    # #002's lineage has two no_outflow sources: the whole package is refused, nothing is copied out. The gate names only
+    # the source of the first offending row (m1 finding, license_gate.check_rows). Which row is first depends on the order
+    # of the bound series, which WISTERIA-814 changed (unit ranking: WDI's US dollar series no longer ties with OECD's,
+    # which used to come first). The gate named a single source before as well; it is WDI now. OECD's rows are still in
+    # the run and in the lineage below (that assertion is unchanged).
+    assert gate["status"] == "refused" and gate["code"] == "no_outflow" and gate["sources"] == ["intl-wdi"]
     assert gate["lineage"] == {IMF: "raw_ok", "intl-oecd": "no_outflow", "intl-wdi": "no_outflow"}
     assert "package" not in gate
     assert not (data / "consumer/outbox" / GDP).exists()
@@ -209,8 +213,9 @@ def test_unmatched_entry_fails_before_any_run_or_decision(cloud, data, tmp_path)
     bindings = tmp_path / "bindings"
     bindings.mkdir()
     entries = yaml.safe_load(SAMPLE.read_text(encoding="utf-8"))["bindings"]
-    # The m1 finding: OECD has no candidate for gdp_lcu, so a list that names one is wrong as a whole.
-    entries.append({"demand": GDP, "indicator": "gdp_lcu", "source_id": "intl-oecd", "indicator_code": "B1GQ",
+    # OECD's local-currency series is a gdp_lcu candidate since WISTERIA-814 (it was the m1 finding), so the unmatched
+    # entry is one that no series has: an indicator code the recorded OECD table does not contain.
+    entries.append({"demand": GDP, "indicator": "gdp_lcu", "source_id": "intl-oecd", "indicator_code": "NO_SUCH_CODE",
                     "dimensions": {"UNIT_MEASURE": "XDC"}})
     (bindings / "wrong.yaml").write_text(yaml.safe_dump({"bindings": entries}), encoding="utf-8")
     result = go(cloud, data, tmp_path, bindings=bindings / "wrong.yaml", bindings_dir=bindings)
