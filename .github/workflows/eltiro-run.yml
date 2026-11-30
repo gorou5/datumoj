@@ -13,6 +13,12 @@ name: Eltiro Run
         type: string
         required: false
         default: ''
+      mode:
+        description: run (latest generation) or refresh (previous generation, then incremental rematch on the latest)
+        type: choice
+        options: [run, refresh]
+        required: false
+        default: run
 
 concurrency:
   group: rikolto-cloud-run
@@ -47,6 +53,7 @@ jobs:
           DATUMOJ_VECTORS: 'off'
           DEMANDS: ${{ inputs.demands }}
           BINDINGS: ${{ inputs.bindings }}
+          MODE: ${{ inputs.mode }}
         shell: bash
         run: |
           set -euo pipefail
@@ -60,7 +67,13 @@ jobs:
             fi
             binding_args=(--bindings="eval/eltiro/bindings/$BINDINGS")
           fi
-          uv run --frozen python scripts/eltiro_cloud.py "$RUNNER_TEMP/eltiro-data" "$RUNNER_TEMP/eltiro-output" --demands="$DEMANDS" ${binding_args[@]+"${binding_args[@]}"}
+          mode_args=()
+          case "${MODE-run}" in
+            run) ;;
+            refresh) mode_args=(--mode=refresh) ;;
+            *) exit 1 ;;
+          esac
+          uv run --frozen python scripts/eltiro_cloud.py "$RUNNER_TEMP/eltiro-data" "$RUNNER_TEMP/eltiro-output" --demands="$DEMANDS" ${binding_args[@]+"${binding_args[@]}"} ${mode_args[@]+"${mode_args[@]}"}
       - name: Upload value-free summary (and the package only when the license gate passed)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

@@ -26,6 +26,7 @@ from datumoj.eltiro.registry_store import SQLiteDemandRegistry
 from datumoj.rikolto import wiring
 from datumoj.rikolto.core.models import GenerationToken
 from datumoj.rikolto.core.registry import load_registry
+from tests.integration import test_wisteria_m1 as m1
 from tests.integration.test_wisteria_m1 import CONTROL_ID, IMF, REGISTERED, _control_demand, _parsed, _retain, _write
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -448,6 +449,245 @@ def test_script_never_writes_the_remote_store():
     assert "restore_latest" in text and "wiring.build" not in text
     assert not [word for word in ("StateManager", ".push(", ".put(", "lease", "delete_object", "publish(")
                 if word in text]
+
+
+def _publish_two_generations(remote, tmp_path, monkeypatch):
+    """Two published generations of the recorded samples: the second one additionally has the IMF WEO series."""
+    from datumoj.rikolto.core.models import StateWriter
+    from datumoj.rikolto.core.state import StateManager
+    from datumoj.rikolto.testing.fakes import FakeRegistry
+
+    real_snapshot, bodies = m1.make_snapshot, {}
+
+    def keeping(source_id, url, body, **kwargs):
+        snapshot = real_snapshot(source_id, url, body, **kwargs)
+        bodies[snapshot.snapshot_id] = body
+        return snapshot
+
+    registry = load_registry(ROOT / "sources")
+    specs = {sid: registry.get(sid) for sid in REGISTERED}
+    source = tmp_path / "source"
+    monkeypatch.setenv("DATUMOJ_RAW_BACKEND", "local")
+    monkeypatch.setenv("DATUMOJ_VECTORS", "off")
+    with monkeypatch.context() as patch:
+        patch.setattr(m1, "make_snapshot", keeping)
+        parsed, _ = _parsed(specs, codelists=True)
+    generations = []
+    for part in ([item for item in parsed if item[0] != IMF], [item for item in parsed if item[0] == IMF]):
+        assert part
+        deps = wiring.build(source, {"registry": FakeRegistry(list(specs.values()))})
+        try:
+            for _, snapshot, _ in part:
+                deps.raw.put(bodies[snapshot.snapshot_id])
+                deps.manifest.record_snapshot(snapshot)
+        finally:
+            qa_tests.close(deps)
+        _write(source, part)
+        manager = StateManager(remote, source, writer=StateWriter(kind="actions", run_id="synthetic-eltiro"))
+        generations.append(manager.push().generation)
+    monkeypatch.setenv("DATUMOJ_RAW_BACKEND", "s3")
+    return generations
+
+
+@pytest.fixture
+def two_generations(remote, tmp_path, monkeypatch):
+    return _publish_two_generations(remote, tmp_path, monkeypatch)
+
+
+# Confirmed in the previous generation: the WDI series only, so the IMF series of the latest one are new candidates.
+WDI_ONLY = [{"demand": GDP, "indicator": "gdp_usd", "source_id": "intl-wdi", "indicator_code": "NY.GDP.MKTP.CD",
+             "dimensions": {}},
+            {"demand": GDP, "indicator": "gdp_lcu", "source_id": "intl-wdi", "indicator_code": "NY.GDP.MKTP.CN",
+             "dimensions": {}}]
+REFRESH_PHASES = ["history", "restore_previous", "intake", "match_previous", "confirm", "gaps_before", "restore_latest",
+                  "profiles_latest", "refresh", "gaps_after", "retry", "artifacts"]
+
+
+def refresh_go(cloud, tmp_path, entries=WDI_ONLY, **kwargs):
+    folder = tmp_path / "bindings"
+    folder.mkdir(exist_ok=True)
+    path = None
+    if entries is not None:
+        path = folder / "list.yaml"
+        path.write_text(yaml.safe_dump({"bindings": entries}), encoding="utf-8")
+        path = str(path)
+    return cloud.run(tmp_path / "replica", GDP, path, tmp_path / "out", mode="refresh", bindings_dir=folder, **kwargs)
+
+
+def observation_texts(root):
+    """Every long observation value of the restored latest generation, as the plain strings a summary would leak."""
+    with wiring.open_generation_views(root) as views:
+        result = views.observations.query_readonly("SELECT value FROM observations WHERE value IS NOT NULL",
+                                                   max_rows=100000)
+    return {plain(value) for (value,) in result.rows if len(plain(value).lstrip("-")) >= 7}
+
+
+def test_refresh_rematches_the_latest_generation_against_the_previous_one(
+        two_generations, remote, cloud, tmp_path, monkeypatch, capfd):
+    previous, latest = two_generations
+    real, restored = cloud.restore_generation, []
+
+    def spy(root, generation):
+        restored.append(generation)
+        return real(root, generation)
+
+    monkeypatch.setattr(cloud, "restore_generation", spy)
+    before = {key: remote.get(key) for key in remote.list()}
+    operations = []
+
+    def observe(model, **kwargs):
+        operations.append(model.name)
+
+    events = boto3.DEFAULT_SESSION.events
+    events.register("before-call.s3", observe)
+    try:
+        result = refresh_go(cloud, tmp_path)
+    finally:
+        events.unregister("before-call.s3", observe)
+    captured = capfd.readouterr()
+    assert (result["exit_status"], result["error_code"], result["phase"]) == (0, None, "complete"), result
+    assert (result["previous_generation"], result["generation"]) == (previous, latest)
+    assert restored == [previous, latest]
+    assert operations and set(operations) <= {"GetObject", "HeadObject", "ListObjects", "ListObjectsV2"}
+    assert {key: remote.get(key) for key in remote.list()} == before
+    # Only the replica was replaced: nothing is left beside it, and Eltiro's state holds both generations.
+    assert not list(tmp_path.glob(".eltiro-keep-*"))
+    with wiring.open_generation_views(tmp_path / "replica") as views:
+        assert GenerationToken.parse(views.generation_token).generation == latest
+    with SQLiteMatchStore(tmp_path / "replica") as matches:
+        old = matches.for_demand(GDP, 1, previous)
+        new = matches.for_demand(GDP, 1, latest)
+    assert old and IMF not in {r.series.source_id for r in old}
+    assert IMF in {r.series.source_id for r in new}
+
+    summary = load(tmp_path)
+    assert set(summary) == {"schema", "commit_sha", "run_mode", "mode", "models", "generations", "profiles",
+                            "skipped_units", "refresh", "retry_alerts", "timings_s", "demands",
+                            "no_observation_values"}
+    assert summary["run_mode"] == "refresh" and summary["mode"] == "bindings" and summary["models"]["calls"] == 0
+    assert summary["generations"] == {"previous": previous, "latest": latest}
+    assert set(summary["refresh"]) == {"rematched", "reused", "alerts"}
+    assert (summary["refresh"]["rematched"], summary["refresh"]["reused"]) == (1, 0)
+    alerts = summary["refresh"]["alerts"]
+    assert alerts and all(set(a) == {"kind", "demand", "indicator", "count"} and a["count"] > 0 for a in alerts)
+    assert ("new_candidate", GDP, "gdp_usd") in {(a["kind"], a["demand"], a["indicator"]) for a in alerts}
+    assert result["alerts"] == sum(a["count"] for a in alerts)
+    assert summary["retry_alerts"] == 0 == result["retry_alerts"]
+    (demand,) = summary["demands"]
+    assert set(demand) == {"demand_id", "intake", "version", "indicators"}
+    assert [set(i) for i in demand["indicators"]] == [{"key", "gaps_before", "gaps_after"}] * 2
+    assert all(isinstance(kind, str) for i in demand["indicators"] for kind in i["gaps_before"] + i["gaps_after"])
+    usd = {i["key"]: i for i in demand["indicators"]}["gdp_usd"]
+    assert usd["gaps_before"] == ["below_min_sources"]
+    assert set(summary["timings_s"]) == set(REFRESH_PHASES[:-1])
+    assert set(summary["skipped_units"]) == set(summary["profiles"]) == {"previous", "latest"}
+    assert summary["profiles"]["latest"] > summary["profiles"]["previous"] > 0
+    # Matching only: nothing is executed or packaged.
+    assert (result["runs"], result["packages"]) == (0, 0) and result["confirmed"] > 0
+    assert sorted(p.name for p in (tmp_path / "out").iterdir()) == ["summary.json", "summary.md"]
+
+    report = (tmp_path / "out/summary.md").read_text(encoding="utf-8")
+    assert all(word in report for word in ("generations", "retry_alerts", "gaps_before", "gaps_after", "new_candidate"))
+    text = json.dumps(summary, ensure_ascii=False) + report + captured.out
+    values = observation_texts(tmp_path / "replica")
+    assert "5189196607000" in values and not [value for value in values if value in text]
+    assert str(tmp_path) not in text and str(ROOT) not in text and captured.err == ""
+    assert not [value for value in qa_tests.ENV.values() if value != "s3" and value in text]
+
+
+def test_refresh_without_a_list_still_reports_and_retries_without_alerts(two_generations, cloud, tmp_path):
+    result = refresh_go(cloud, tmp_path, entries=None)
+    assert (result["exit_status"], result["error_code"]) == (0, None), result
+    summary = load(tmp_path)
+    assert summary["mode"] == "candidates_only" and summary["retry_alerts"] == 0 and result["confirmed"] == 0
+    assert "confirm" not in summary["timings_s"]
+
+
+def test_refresh_fails_when_a_retry_would_alert_again(two_generations, cloud, tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from datumoj.eltiro import rematch
+
+    real, calls = rematch.refresh, []
+
+    def noisy(*args, **kwargs):
+        calls.append(args)
+        counts = real(*args, **kwargs)
+        return replace(counts, alerts=counts.alerts + 1) if len(calls) == 2 else counts
+
+    monkeypatch.setattr(rematch, "refresh", noisy)
+    result = refresh_go(cloud, tmp_path)
+    assert (result["exit_status"], result["error_code"]) == (1, "retry_alerts_not_zero"), result
+    assert result["retry_alerts"] == 1 == load(tmp_path)["retry_alerts"] and len(calls) == 2
+
+
+def test_refresh_without_a_previous_generation_fails_before_any_restore(published_qa, cloud, tmp_path, monkeypatch):
+    def forbidden(root, generation):
+        pytest.fail("without a previous generation nothing is restored (no fallback to the latest one only)")
+
+    monkeypatch.setattr(cloud, "restore_generation", forbidden)
+    result = refresh_go(cloud, tmp_path, entries=None)
+    assert (result["exit_status"], result["error_code"], result["phase"]) == (1, "previous_generation_missing", "history")
+    assert result["previous_generation"] is None and result["retry_alerts"] is None
+    assert not (tmp_path / "out").exists() and not (tmp_path / "replica").exists()
+
+
+def test_refresh_reports_a_previous_generation_cleaned_after_it_was_listed(two_generations, cloud, tmp_path, monkeypatch):
+    latest = two_generations[-1]
+    # The history named a generation that is gone when the restore looks for it.
+    monkeypatch.setattr(cloud, "generation_history", lambda root: [latest, latest + 100])
+    result = refresh_go(cloud, tmp_path, entries=None)
+    assert (result["exit_status"], result["error_code"]) == (1, "previous_generation_missing"), result
+    assert result["phase"] == "restore_previous" and not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("failing,phase", [(0, "restore_previous"), (1, "restore_latest")])
+def test_refresh_restore_errors_are_fixed_codes_without_a_fallback(
+        two_generations, cloud, tmp_path, monkeypatch, capfd, failing, phase):
+    real, calls = cloud.restore_generation, []
+
+    def broken(root, generation):
+        calls.append(generation)
+        if len(calls) == failing + 1:
+            raise RuntimeError(f"secret-endpoint {root}")
+        return real(root, generation)
+
+    monkeypatch.setattr(cloud, "restore_generation", broken)
+    result = refresh_go(cloud, tmp_path, entries=None)
+    captured = capfd.readouterr()
+    assert (result["exit_status"], result["error_code"], result["phase"]) == (1, f"{phase}_failed", phase), result
+    assert calls == two_generations[:failing + 1] and not (tmp_path / "out").exists()
+    assert "secret-endpoint" not in captured.out + captured.err + json.dumps(result)
+    if failing:
+        # Eltiro's state is not thrown away with the old replica when the second restore fails.
+        (kept,) = tmp_path.glob(".eltiro-keep-*")
+        assert (kept / "eltiro/matches.sqlite").is_file()
+
+
+def test_refresh_checks_the_list_against_the_previous_generation(two_generations, cloud, tmp_path):
+    # An IMF series exists only in the latest generation, so a list naming it fails like in a run.
+    entry = {"demand": GDP, "indicator": "gdp_usd", "source_id": IMF, "indicator_code": "NGDPD", "dimensions": {}}
+    result = refresh_go(cloud, tmp_path, entries=[*WDI_ONLY, entry])
+    assert (result["exit_status"], result["error_code"]) == (1, "bindings_unmatched"), result
+    assert result["confirmed"] == 0 and result["phase"] == "match_previous"
+
+
+def test_refresh_command_line_and_unknown_mode(two_generations, cloud, tmp_path, capfd):
+    status = cloud.main([str(tmp_path / "replica"), str(tmp_path / "out"), f"--demands={GDP}", "--mode=refresh"])
+    captured = capfd.readouterr()
+    assert status == 0 and captured.err == ""
+    *phase_lines, last = captured.out.splitlines()
+    assert [json.loads(line)["phase"] for line in phase_lines] == [p for p in REFRESH_PHASES if p != "confirm"]
+    for line in phase_lines:
+        assert all(type(v) in {int, float, str} for v in json.loads(line).values())
+    assert set(json.loads(last)) == {
+        "phase", "generation", "previous_generation", "error_code", "exit_status", "demands", "accepted", "profiles",
+        "candidates", "confirmed", "runs", "refused", "packages", "skipped_units", "rematched", "reused", "alerts",
+        "retry_alerts"}
+    assert str(tmp_path) not in captured.out
+    result = cloud.run(tmp_path / "unused", GDP, None, tmp_path / "other", mode="other")
+    assert (result["exit_status"], result["error_code"], result["phase"]) == (1, "invalid_mode", "arguments")
+    assert not (tmp_path / "unused").exists()
 
 
 def test_a_unit_that_cannot_be_profiled_is_skipped_and_reported_without_its_text(cloud, data, tmp_path, monkeypatch, capfd):

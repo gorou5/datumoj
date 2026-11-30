@@ -1,9 +1,16 @@
 """Run Eltiro demands on the latest verified R2 generation (read-only); upload only a value-free summary.
 
-Flow: validate arguments -> read-only restore (as cloud_qa) -> inject the named demands from the repository ->
-profiles -> deterministic matching (no vector, no model) -> unconfirmed run -> [confirmation list: confirm/reject, run,
-package behind the license gate] -> gap report. The summary never contains observation values; the output package is
-copied to the output directory only when the license gate passes and every source in its lineage is ``raw_ok``.
+Flow (``--mode run``, the default): validate arguments -> read-only restore (as cloud_qa) -> inject the named demands
+from the repository -> profiles -> deterministic matching (no vector, no model) -> unconfirmed run -> [confirmation
+list: confirm/reject, run, package behind the license gate] -> gap report. The summary never contains observation
+values; the output package is copied to the output directory only when the license gate passes and every source in its
+lineage is ``raw_ok``.
+
+``--mode refresh``: choose the latest generation N and the one before it, P, from the history -> restore P -> inject,
+profiles, matching, [confirmation list], gap kinds -> replace the replica by N (Eltiro's state stays) -> profiles ->
+incremental rematch with alerts -> gap kinds -> the same rematch again, which must raise no alert. Nothing is run or
+packaged; the summary has phase timings, counts, alert kinds and gap kinds only.
+
 Only phases, fixed failure codes and counts go to standard output.
 """
 
@@ -15,12 +22,15 @@ import json
 import os
 import re
 import shutil
+import tempfile
 import traceback
+from collections import Counter
+from datetime import UTC, datetime
 from pathlib import Path
 from time import monotonic
 
 import yaml
-from cloud_qa import Failure, quiet, restore_latest
+from cloud_qa import Failure, generation_history, quiet, restore_generation, restore_latest
 
 ROOT = Path(__file__).resolve().parents[1]
 DEMANDS_DIR = ROOT / "eval/eltiro/demands"
@@ -36,6 +46,9 @@ MAX_BYTES = 256 * 1024
 TEXT_CAP = 400
 # Only these keys of a run gap leave the machine (symbol, reason code, country code).
 GAP_KEYS = ("symbol", "reason", "entity")
+MODES = ("run", "refresh")
+# Eltiro's own directories under the data root; everything else there belongs to the restored Rikolto replica.
+ELTIRO_STATE = ("eltiro", "consumer")
 
 
 def parse_demands(text):
@@ -187,89 +200,144 @@ def markdown(summary):
     return "\n".join(lines) + "\n"
 
 
-def execute(root, ids, sources, bindings, output, generation, mark, counts, models_note):
-    """Everything after the restore. ``counts`` is the public counter dict; ``mark`` writes a phase line."""
-    from datumoj.eltiro.executor import run_registered
-    from datumoj.eltiro.gaps import gap_report
-    from datumoj.eltiro.intake import IntakeService, load_consumers
-    from datumoj.eltiro.license_gate import LicenseGateError
-    from datumoj.eltiro.match_store import SQLiteMatchStore
-    from datumoj.eltiro.matching import match_demand
-    from datumoj.eltiro.package import package_run
-    from datumoj.eltiro.profile_store import SQLiteProfileStore
-    from datumoj.eltiro.profiles import generate_profiles
-    from datumoj.eltiro.registry_store import SQLiteDemandRegistry
-    from datumoj.rikolto.core.models import GenerationToken
-    from datumoj.rikolto.core.registry import load_registry
-    from datumoj.rikolto.wiring import open_generation_views
+def inject(root, ids, sources, bindings, demands, registry, counts):
+    """Put the named demand files through intake; returns the per-demand summary items, the accepted ones and demands."""
+    from datumoj.eltiro.intake import IntakeService
 
-    registry = load_registry(SOURCES_DIR)
-    mark("intake", demands=len(ids))
-    (root / "eltiro").mkdir(exist_ok=True)
     shutil.copyfile(CONSUMERS, root / "eltiro/consumers.yaml")
     inbox = root / "consumer/inbox"
     inbox.mkdir(parents=True, exist_ok=True)
     for demand_id in ids:
         (inbox / f"{demand_id}.yaml").write_bytes(sources[demand_id])
-    summary = {"schema": "eltiro-cloud-summary/v1", "commit_sha": os.environ.get("GITHUB_SHA", "unknown"),
-               "generation": generation, "generation_token": None,
-               "mode": "bindings" if bindings else "candidates_only", "models": models_note, "demands": []}
+    IntakeService(root, demands, registry).scan()
+    receipts = {}
+    for path in sorted((root / "consumer/outbox").glob("*.json")):
+        receipt = json.loads(path.read_text(encoding="utf-8"))
+        receipts[receipt["file_sha256"]] = receipt
+    items, accepted = [], {}
+    for demand_id in ids:
+        receipt = receipts.get(hashlib.sha256(sources[demand_id]).hexdigest())
+        if receipt is None:
+            raise Failure("intake_failed")
+        item = {"demand_id": demand_id, "intake": {"conclusion": receipt["conclusion"],
+                                                   "reason_code": receipt["reason_code"]}}
+        items.append(item)
+        if receipt["conclusion"] == "accepted":
+            if receipt["demand_id"] != demand_id:
+                raise Failure("demand_mismatch")
+            accepted[demand_id] = item
+    counts["accepted"] = len(accepted)
+    active = {d.id: d for d in demands.list_active() if d.id in accepted}
+    if set(active) != set(accepted) or any(entry["demand"] not in accepted for entry in bindings or []):
+        raise Failure("bindings_unmatched" if bindings else "intake_failed")
+    return items, accepted, active
+
+
+def pinned_token(views, generation):
+    """The token of views frozen on exactly this generation."""
+    from datumoj.rikolto.core.models import GenerationToken
+
+    token = views.generation_token
+    if GenerationToken.parse(token).generation != generation:
+        raise Failure("generation_mismatch")
+    return token
+
+
+def build_profiles(generation, views, profiles, registry):
+    """Returns the number of profiles and the skipped input units."""
+    from datumoj.eltiro.profiles import generate_profiles
+
+    skipped = []
+    made = generate_profiles(generation, observations=views.observations, catalog=views.catalog, chunks=views.chunks,
+                             registry=registry, store=profiles, skipped=skipped)
+    return len(made), skipped
+
+
+def match_all(generation, views, profiles, matches, active, consumers):
+    """Full deterministic matching of every demand: no vector recall, no model."""
+    from datumoj.eltiro.matching import match_demand
+
+    return {demand_id: match_demand(demand, generation, profiles=profiles, consumer=consumers[demand.consumer],
+                                    observations=views.observations, catalog=views.catalog, chunks=views.chunks,
+                                    store=matches, vector=False, model=False)
+            for demand_id, demand in active.items()}
+
+
+def listed_entries(generation, matches, active, bindings):
+    """The list entries per demand; every one must name an existing candidate before anything runs or is decided."""
+    entries = {demand_id: [e for e in bindings or [] if e["demand"] == demand_id] for demand_id in active}
+    for demand_id, demand in active.items():
+        records = matches.for_demand(demand.id, demand.version, generation)
+        for entry in entries[demand_id]:
+            entry["hits"] = sum(hit(record, entry) for record in records)
+            if entry["hits"] == 0:
+                raise Failure("bindings_unmatched")
+    return entries
+
+
+def confirm(generation, matches, active, entries, counts):
+    """For a demand with entries: confirm the listed candidates and reject all its others."""
+    for demand_id, demand in active.items():
+        if entries[demand_id]:
+            for record in matches.for_demand(demand.id, demand.version, generation):
+                decision = "confirmed" if any(hit(record, e) for e in entries[demand_id]) else "rejected"
+                matches.set_confirmation(demand.id, demand.version, record.indicator_key, record.series,
+                                         generation, decision)
+                counts["confirmed"] += decision == "confirmed"
+
+
+def skipped_view(skipped):
+    # Unit keys and error kinds only: no input values, no source text.
+    return {"total": len(skipped), "units": [
+        {"unit": cap(item["unit"]), "error": item["error"], "fields": [cap(f) for f in item["fields"]]}
+        for item in skipped[:100]]}
+
+
+def write_summary(output, summary):
+    summary["no_observation_values"] = True
+    (output / "summary.json").write_text(json_text(summary) + "\n", encoding="utf-8")
+    (output / "summary.md").write_text(markdown(summary), encoding="utf-8")
+
+
+def new_summary(schema, bindings, models_note):
+    return {"schema": schema, "commit_sha": os.environ.get("GITHUB_SHA", "unknown"),
+            "mode": "bindings" if bindings else "candidates_only", "models": models_note}
+
+
+def execute(root, ids, sources, bindings, output, generation, mark, counts, models_note):
+    """Everything after the restore. ``counts`` is the public counter dict; ``mark`` writes a phase line."""
+    from datumoj.eltiro.executor import run_registered
+    from datumoj.eltiro.gaps import gap_report
+    from datumoj.eltiro.intake import load_consumers
+    from datumoj.eltiro.license_gate import LicenseGateError
+    from datumoj.eltiro.match_store import SQLiteMatchStore
+    from datumoj.eltiro.package import package_run
+    from datumoj.eltiro.profile_store import SQLiteProfileStore
+    from datumoj.eltiro.registry_store import SQLiteDemandRegistry
+    from datumoj.rikolto.core.registry import load_registry
+    from datumoj.rikolto.wiring import open_generation_views
+
+    registry = load_registry(SOURCES_DIR)
+    mark("intake", demands=len(ids))
+    summary = {**new_summary("eltiro-cloud-summary/v1", bindings, models_note),
+               "generation": generation, "generation_token": None}
     packages = []
+    (root / "eltiro").mkdir(exist_ok=True)
     with SQLiteDemandRegistry(root / "eltiro/demands.sqlite3") as demands:
-        service = IntakeService(root, demands, registry)
-        service.scan()
-        receipts = {}
-        for path in sorted((root / "consumer/outbox").glob("*.json")):
-            receipt = json.loads(path.read_text(encoding="utf-8"))
-            receipts[receipt["file_sha256"]] = receipt
-        accepted = {}
-        for demand_id in ids:
-            receipt = receipts.get(hashlib.sha256(sources[demand_id]).hexdigest())
-            if receipt is None:
-                raise Failure("intake_failed")
-            item = {"demand_id": demand_id, "intake": {"conclusion": receipt["conclusion"],
-                                                       "reason_code": receipt["reason_code"]}}
-            summary["demands"].append(item)
-            if receipt["conclusion"] == "accepted":
-                if receipt["demand_id"] != demand_id:
-                    raise Failure("demand_mismatch")
-                accepted[demand_id] = item
-        counts["accepted"] = len(accepted)
-        active = {d.id: d for d in demands.list_active() if d.id in accepted}
-        if set(active) != set(accepted) or any(entry["demand"] not in accepted for entry in bindings or []):
-            raise Failure("bindings_unmatched" if bindings else "intake_failed")
+        summary["demands"], accepted, active = inject(root, ids, sources, bindings, demands, registry, counts)
 
         mark("matching", accepted=len(accepted))
         consumers = {c.id: c for c in load_consumers(root).consumers}
         with (open_generation_views(root) as views, SQLiteProfileStore(root) as profiles,
               SQLiteMatchStore(root) as matches):
-            token = views.generation_token
-            if GenerationToken.parse(token).generation != generation:
-                raise Failure("generation_mismatch")
-            summary["generation_token"] = token
-            skipped = []
-            counts["profiles"] = len(generate_profiles(
-                generation, observations=views.observations, catalog=views.catalog, chunks=views.chunks,
-                registry=registry, store=profiles, skipped=skipped))
-            # Unit keys and error kinds only: no input values, no source text.
+            token = summary["generation_token"] = pinned_token(views, generation)
+            counts["profiles"], skipped = build_profiles(generation, views, profiles, registry)
             counts["skipped_units"] = len(skipped)
-            summary["skipped_units"] = {"total": len(skipped), "units": [
-                {"unit": cap(item["unit"]), "error": item["error"], "fields": [cap(f) for f in item["fields"]]}
-                for item in skipped[:100]]}
-            for demand_id, demand in active.items():
-                result = match_demand(demand, generation, profiles=profiles, consumer=consumers[demand.consumer],
-                                      observations=views.observations, catalog=views.catalog, chunks=views.chunks,
-                                      store=matches, vector=False, model=False)
+            summary["skipped_units"] = skipped_view(skipped)
+            for demand_id, result in match_all(generation, views, profiles, matches, active, consumers).items():
                 accepted[demand_id]["preferred_sources"] = preferred_view(
-                    demand, profiles.list(generation), result.missing_evidence)
-            # Every list entry must name an existing candidate before anything runs or is decided.
-            entries = {demand_id: [e for e in bindings or [] if e["demand"] == demand_id] for demand_id in active}
-            for demand_id, demand in active.items():
-                records = matches.for_demand(demand.id, demand.version, generation)
-                for entry in entries[demand_id]:
-                    entry["hits"] = sum(hit(record, entry) for record in records)
-                    if entry["hits"] == 0:
-                        raise Failure("bindings_unmatched")
+                    active[demand_id], profiles.list(generation), result.missing_evidence)
+            entries = listed_entries(generation, matches, active, bindings)
 
         mark("run", demands=len(active))
 
@@ -282,13 +350,7 @@ def execute(root, ids, sources, bindings, output, generation, mark, counts, mode
         if bindings:
             mark("confirm", demands=sum(bool(e) for e in entries.values()))
             with SQLiteMatchStore(root) as matches:
-                for demand_id, demand in active.items():
-                    if entries[demand_id]:
-                        for record in matches.for_demand(demand.id, demand.version, generation):
-                            decision = "confirmed" if any(hit(record, e) for e in entries[demand_id]) else "rejected"
-                            matches.set_confirmation(demand.id, demand.version, record.indicator_key, record.series,
-                                                     generation, decision)
-                            counts["confirmed"] += decision == "confirmed"
+                confirm(generation, matches, active, entries, counts)
             for demand_id, demand in active.items():
                 if not entries[demand_id]:
                     continue
@@ -340,9 +402,155 @@ def execute(root, ids, sources, bindings, output, generation, mark, counts, mode
     for demand_id, path in packages:
         shutil.copytree(path, output / "packages" / demand_id)
     counts["packages"] = len(packages)
-    summary["no_observation_values"] = True
-    (output / "summary.json").write_text(json_text(summary) + "\n", encoding="utf-8")
-    (output / "summary.md").write_text(markdown(summary), encoding="utf-8")
+    write_summary(output, summary)
+
+
+def refresh_generations(data_dir):
+    """(previous, latest) from the published history, chosen once, before the first restore."""
+    history = generation_history(data_dir)
+    if len(history) < 2:
+        raise Failure("previous_generation_missing")  # never fall back to the latest generation alone
+    return history[1], history[0]
+
+
+def restore_previous(data_dir, generation):
+    try:
+        restore_generation(data_dir, generation)
+    except Failure as exc:
+        if str(exc) == "generation_not_found":  # cleaned up after the history was read
+            raise Failure("previous_generation_missing") from None
+        raise
+
+
+def replace_replica(root, generation):
+    """Swap the Rikolto replica in ``root`` for another generation; Eltiro's own directories survive.
+
+    Only for a ``root`` this run restored: that restore accepted only an empty or new directory, so everything in it
+    besides ``ELTIRO_STATE`` is replica data. The state moves beside ``root`` and stays there if the restore fails.
+    """
+    keep = Path(tempfile.mkdtemp(prefix=".eltiro-keep-", dir=root.parent))
+    for name in ELTIRO_STATE:
+        (root / name).rename(keep / name)
+    shutil.rmtree(root)  # the old replica goes first: the runner need not hold two generations
+    restore_generation(root, generation)
+    for name in ELTIRO_STATE:
+        (keep / name).rename(root / name)
+    keep.rmdir()
+
+
+def gap_kinds(root, generation, active, consumers, registry):
+    """Gap kinds only, per demand and indicator."""
+    from datumoj.eltiro.gaps import gap_report
+    from datumoj.eltiro.match_store import SQLiteMatchStore
+    from datumoj.eltiro.profile_store import SQLiteProfileStore
+
+    with SQLiteProfileStore(root) as profiles, SQLiteMatchStore(root) as matches:
+        return {demand_id: {item["key"]: [gap["kind"] for gap in item["gaps"]] for item in gap_report(
+            demand, generation, consumer=consumers[demand.consumer], matches=matches, profiles=profiles,
+            registry=registry, data_dir=root)["indicators"]} for demand_id, demand in active.items()}
+
+
+def alert_view(store, generation):
+    """Alert counts per kind, demand and indicator; no series identity, no details."""
+    found = Counter((alert.kind, alert.demand, alert.indicator_key)
+                    for alert in store.list_alerts(include_acked=True) if alert.generation == generation)
+    return [{"kind": kind, "demand": demand, "indicator": indicator, "count": count}
+            for (kind, demand, indicator), count in sorted(found.items())]
+
+
+def execute_refresh(data_dir, ids, sources, bindings, output, result, mark, marks, counts, models_note):
+    """Match the previous generation, then refresh incrementally on the latest one; the summary holds counts only.
+
+    Nothing is run or packaged. ``result`` receives the two generation numbers; ``marks`` holds the phase start times.
+    """
+    from datumoj.eltiro import rematch
+    from datumoj.eltiro.alerts import SQLiteAlertStore
+    from datumoj.eltiro.intake import load_consumers
+    from datumoj.eltiro.match_store import SQLiteMatchStore
+    from datumoj.eltiro.profile_store import SQLiteProfileStore
+    from datumoj.eltiro.registry_store import SQLiteDemandRegistry
+    from datumoj.rikolto.core.registry import load_registry
+    from datumoj.rikolto.wiring import open_generation_views
+
+    previous, latest = refresh_generations(data_dir)
+    result.update(generation=latest, previous_generation=previous)
+    mark("restore_previous", generation=previous)
+    restore_previous(data_dir, previous)
+    root = Path(data_dir).resolve()
+    registry = load_registry(SOURCES_DIR)
+    profile_counts, skipped_counts = {}, {}
+
+    def profile(generation, label, views, profiles):
+        profile_counts[label], skipped = build_profiles(generation, views, profiles, registry)
+        skipped_counts[label] = len(skipped)
+        counts["profiles"] += profile_counts[label]
+        counts["skipped_units"] += skipped_counts[label]
+
+    mark("intake", demands=len(ids))
+    (root / "eltiro").mkdir(exist_ok=True)
+    with SQLiteDemandRegistry(root / "eltiro/demands.sqlite3") as demands:
+        items, accepted, active = inject(root, ids, sources, bindings, demands, registry, counts)
+        consumers = {c.id: c for c in load_consumers(root).consumers}
+    mark("match_previous", accepted=len(accepted))
+    with (open_generation_views(root) as views, SQLiteProfileStore(root) as profiles,
+          SQLiteMatchStore(root) as matches):
+        pinned_token(views, previous)
+        profile(previous, "previous", views, profiles)
+        match_all(previous, views, profiles, matches, active, consumers)
+        entries = listed_entries(previous, matches, active, bindings)
+        if bindings:
+            mark("confirm", demands=sum(bool(e) for e in entries.values()))
+            confirm(previous, matches, active, entries, counts)
+    mark("gaps_before", demands=len(active))
+    before = gap_kinds(root, previous, active, consumers, registry)
+
+    # Every store under ``root`` is closed here: the replica is replaced around Eltiro's state.
+    mark("restore_latest", generation=latest)
+    replace_replica(root, latest)
+    mark("profiles_latest")
+    with (open_generation_views(root) as views, SQLiteDemandRegistry(root / "eltiro/demands.sqlite3") as demands,
+          SQLiteProfileStore(root) as profiles, SQLiteMatchStore(root) as matches,
+          SQLiteAlertStore(root) as alerts):
+        pinned_token(views, latest)
+        profile(latest, "latest", views, profiles)
+        as_of = datetime.now(UTC).date()  # one date for both calls: a retry across midnight must see the same one
+
+        def refresh():
+            return rematch.refresh(
+                latest, previous, registry=demands, profiles=profiles, consumers=consumers, store=matches,
+                alerts=alerts, observations=views.observations, catalog=views.catalog, chunks=views.chunks,
+                as_of=as_of, vector=False, model=False)
+
+        mark("refresh", demands=len(active))
+        first = refresh()
+        counts.update(rematched=first.rematched, reused=first.carried, alerts=first.alerts)
+        counts["candidates"] = sum(len(matches.for_demand(d.id, d.version, latest)) for d in active.values())
+        raised = alert_view(alerts, latest)
+        mark("gaps_after", demands=len(active))
+        after = gap_kinds(root, latest, active, consumers, registry)
+        mark("retry", demands=len(active))
+        counts["retry_alerts"] = refresh().alerts
+
+    mark("artifacts")
+    for demand_id, demand in active.items():
+        accepted[demand_id]["version"] = demand.version
+        accepted[demand_id]["indicators"] = [
+            {"key": i.key, "gaps_before": before[demand_id][i.key], "gaps_after": after[demand_id][i.key]}
+            for i in demand.indicators]
+    summary = {
+        **new_summary("eltiro-cloud-refresh-summary/v1", bindings, models_note), "run_mode": "refresh",
+        "generations": {"previous": previous, "latest": latest},
+        "profiles": profile_counts, "skipped_units": skipped_counts,
+        "refresh": {"rematched": first.rematched, "reused": first.carried, "alerts": raised},
+        "retry_alerts": counts["retry_alerts"],
+        # Every phase before this one, from its start to the start of the next.
+        "timings_s": {phase: round(end - start, 1) for (phase, start), (_, end) in zip(marks, marks[1:], strict=False)},
+        "demands": items,
+    }
+    output.mkdir(parents=True, exist_ok=True)
+    write_summary(output, summary)
+    if counts["retry_alerts"]:
+        raise Failure("retry_alerts_not_zero")
 
 
 def where(exc):
@@ -376,32 +584,44 @@ def where(exc):
     return found
 
 
-def run(data_dir, demand_ids, bindings_path, output, *, demands_dir=DEMANDS_DIR, bindings_dir=BINDINGS_DIR):
+def run(data_dir, demand_ids, bindings_path, output, *, mode="run", demands_dir=DEMANDS_DIR,
+        bindings_dir=BINDINGS_DIR):
     started = monotonic()
     counts = {"demands": 0, "accepted": 0, "profiles": 0, "candidates": 0, "confirmed": 0, "runs": 0,
               "refused": 0, "packages": 0, "skipped_units": 0}
     result = {"phase": "arguments", "generation": None, "error_code": None, "exit_status": 1}
+    if mode == "refresh":
+        result["previous_generation"] = None
+        counts.update(rematched=0, reused=0, alerts=0, retry_alerts=None)  # None until the retry has run
+    marks = []
     with quiet() as out:
         def mark(phase, **numbers):
             # Phase name and numbers only, written when the phase starts.
             result["phase"] = phase
-            out(json.dumps({"phase": phase, "elapsed_s": round(monotonic() - started, 1), **numbers}, sort_keys=True))
+            now = monotonic()
+            marks.append((phase, now))
+            out(json.dumps({"phase": phase, "elapsed_s": round(now - started, 1), **numbers}, sort_keys=True))
 
         try:
             from pull_check import _read_meter
 
+            if mode not in MODES:
+                raise Failure("invalid_mode")
             ids = parse_demands(demand_ids)
             counts["demands"] = len(ids)
             sources = {demand_id: read_demand(demand_id, demands_dir) for demand_id in ids}
             bindings = load_bindings(bindings_path, bindings_dir, ids) if bindings_path else None
             if Path(output).exists() and any(Path(output).iterdir()):
                 raise Failure("output_not_empty")  # an old packages/ would ride along in this artifact
-            mark("restore")
+            note = {"calls": 0, "note": "no model client is created; matching runs with vector=False, model=False"}
+            mark("restore" if mode == "run" else "history")
             with _read_meter():
-                result["generation"] = generation = restore_latest(data_dir)
-                root = Path(data_dir).resolve()
-                note = {"calls": 0, "note": "no model client is created; matching runs with vector=False, model=False"}
-                execute(root, ids, sources, bindings, Path(output), generation, mark, counts, note)
+                if mode == "run":
+                    result["generation"] = generation = restore_latest(data_dir)
+                    root = Path(data_dir).resolve()
+                    execute(root, ids, sources, bindings, Path(output), generation, mark, counts, note)
+                else:
+                    execute_refresh(data_dir, ids, sources, bindings, Path(output), result, mark, marks, counts, note)
             result.update(phase="complete", exit_status=0)
         except Exception as exc:  # noqa: BLE001 -- Only fixed phases, fixed codes and counts cross the public boundary.
             result["exit_status"] = 1
@@ -418,8 +638,9 @@ def main(argv=None):
         parser.add_argument("output_dir", type=Path)
         parser.add_argument("--demands", required=True)
         parser.add_argument("--bindings")
+        parser.add_argument("--mode", choices=MODES, default="run")
         args = parser.parse_args(argv)
-    summary = run(args.data_dir, args.demands, args.bindings, args.output_dir)
+    summary = run(args.data_dir, args.demands, args.bindings, args.output_dir, mode=args.mode)
     print(json.dumps(summary, sort_keys=True), flush=True)
     return summary["exit_status"]
 
