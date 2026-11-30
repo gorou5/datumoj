@@ -299,15 +299,22 @@ def test_generation_one_has_no_eurostat_and_v07_has_no_candidate_from_it(grown):
     assert confirmed[V07] == [("deficit_pct_gdp", IMF, "GGB_NGDP"), ("deficit_pct_gdp", IMF, "GGXCNL_NGDP")]
     assert {source for _, source, _ in confirmed[GDP]} == {OECD, WDI}
     gaps1 = grown["gaps"][0]
-    # Finding: the keyword tier (`matching._keywords`) has no stop words, so debt_eur and deficit_eur are not "missing" in
-    # generation 1: shared words ("government", "gross", "general", "net lending") propose unrelated IMF, OECD and WDI
-    # series, which the person rejected, so the gap kind is rejected_only. Nothing from Eurostat exists yet. A matching
-    # quality task fixes it (not a demand or a test problem); until then the gap report cannot say "missing" here.
+    # 814: generic words no longer propose unrelated GDP series from IMF, OECD and WDI for debt_eur and deficit_eur (903
+    # finding), so nothing from OECD or WDI is a V07 candidate in generation 1.
+    rec_v07 = {key: {r.series.source_id for r in rec1[V07] if r.indicator_key == key}
+               for key in ("debt_eur", "deficit_eur")}
+    assert rec_v07 == {"debt_eur": {IMF}, "deficit_eur": {IMF}}
+    # Finding: "general government" (the IMF series "General government balance" for deficit_pct_gdp, GGB_NGDP, has no other
+    # word in common with the examples) is kept as a keyword, and all three V07 indicators spell it. So IMF's two
+    # general-government series are still proposed for debt_eur and deficit_eur, the person rejected them, and the gap
+    # kind is rejected_only instead of missing. The deterministic tier cannot separate them; only V07's examples (a demand
+    # file, out of scope here) or the vector/model tier could.
     assert gaps1[V07] == {"deficit_pct_gdp": ["below_min_sources"],
                           "debt_eur": ["below_min_sources", "rejected_only"],
                           "deficit_eur": ["below_min_sources", "rejected_only"]}
-    # #002: WDI and OECD are bound for gdp_usd (3 wanted), only WDI for gdp_lcu (2 wanted); IMF still waits.
-    assert gaps1[GDP] == {"gdp_usd": ["below_min_sources"], "gdp_lcu": ["below_min_sources"]}
+    # #002: WDI and OECD are bound for gdp_usd (3 wanted); for gdp_lcu 814 made OECD's XDC series a candidate, so WDI and
+    # OECD are bound there too (2 wanted, min 2) and its gap is gone; IMF still waits.
+    assert gaps1[GDP] == {"gdp_usd": ["below_min_sources"], "gdp_lcu": []}
 
 
 # ---------------------------------------------------------------- generation 2: incremental rematch
@@ -318,10 +325,12 @@ def test_growth_rematches_the_reachable_demands_and_reuses_results_on_retry(grow
     # Seven Eurostat series (four gov_10dd_edpt1, three nama_10_gdp) are added; nothing is modified or deleted.
     assert (counts.added, counts.modified, counts.deleted) == (7, 0, 0)
     # V07 prefers eu-eurostat, so it is affected.
-    # Finding: the reverse index of `rematch._ReverseIndex` uses the same no-stop-word `_keywords`, so Eurostat's "Gross
-    # domestic product" series also reach #002 and it is rematched as well (no demand is carried here; the synthetic
-    # control below shows one that is). The same matching quality task fixes it; until then #002 gains pending Eurostat
-    # candidates that no one asked for.
+    # #002 is rematched as well (no demand is carried here; the synthetic control below shows one that is), and that is
+    # now the right behaviour, not noise (814; it was a 903 finding about generic words): `rematch._ReverseIndex` shares
+    # `_keywords` with matching, and Eurostat's "Gross domestic product at market prices" (nama_10_gdp, CP_MEUR for DE/FR/NL
+    # is nominal GDP in national currency, euro) shares the non-generic words "domestic" and "product" with the gdp_lcu
+    # examples. So #002 gains pending Eurostat candidates for gdp_lcu (and for gdp_usd, by the same words) that a person
+    # decides on. The generic words alone ("gross") would not have reached it.
     assert (counts.rematched, counts.carried) == (2, 0)
     rec1, rec2 = grown["rec"]
     gdp_new = {(r.indicator_key, r.series.source_id, r.series.indicator_code) for r in rec2[GDP]
@@ -346,13 +355,16 @@ def test_growth_raises_gap_filled_for_v07_only_where_there_was_nothing_and_updat
     assert filled and {a.demand for a in filled} == {V07}
     assert {a.indicator_key for a in filled} == {"debt_eur", "deficit_eur"}
     assert all(a.generation == 2 and a.details == ("observations_available",) for a in filled)
-    assert {(a.indicator_key, a.series.indicator_code, a.series.fixed_dimensions["unit"]) for a in filled} >= {
-        ("debt_eur", "GD", "MIO_EUR"), ("deficit_eur", "B9", "MIO_EUR")}
     assert all(a.series.source_id == EUROSTAT for a in filled)
-    # Finding: gap_filled is raised for every new candidate of an emptied indicator, so unrelated keyword hits come with
-    # the two right series (debt_eur also gets the DE/FR/NL GDP series B1GQ, deficit_eur the debt series GD): 2 of the 9
-    # are the target series. Same root as the first finding (matching quality task); a person reads them as noise.
-    assert len(filled) > 2 and any(a.series.indicator_code == "B1GQ" for a in filled)    # Every alert of this refresh is either that or the stale bindings below; the total matches the refresh count.
+    # 814 (was a 903 finding): gap_filled is raised for every new candidate of an emptied indicator, and generic words no
+    # longer bring unrelated Eurostat series (debt_eur used to get the DE/FR/NL GDP series B1GQ, deficit_eur the debt
+    # series GD: 2 of 9 alerts were the target series). Now only the target series, one per unit dimension (MIO_EUR and
+    # PC_GDP): debt_eur <- GD, deficit_eur <- B9.
+    assert {(a.indicator_key, a.series.indicator_code, a.series.fixed_dimensions["unit"]) for a in filled} == {
+        ("debt_eur", "GD", "MIO_EUR"), ("debt_eur", "GD", "PC_GDP"),
+        ("deficit_eur", "B9", "MIO_EUR"), ("deficit_eur", "B9", "PC_GDP")}
+    assert not any(a.series.indicator_code == "B1GQ" for a in filled)
+    # Every alert of this refresh is either that or the stale bindings below; the total matches the refresh count.
     assert {a.kind for a in grown["alerts"]} == {"gap_filled", "binding_stale"}
     assert len(grown["alerts"]) == counts.alerts
     # The gap report changes: Eurostat candidates now wait for a person where there were none.
@@ -370,8 +382,8 @@ def test_growth_raises_gap_filled_for_v07_only_where_there_was_nothing_and_updat
 
 
 def test_growth_raises_neither_new_candidate_nor_definition_alerts_here(grown):
-    # V07 does not subscribe to new_candidate. #002 does, but the new Eurostat candidates score below its bound series
-    # (0.455), and no bound series changed its definition between the two generations.
+    # V07 does not subscribe to new_candidate. #002 does, but the new Eurostat candidates score below its bound series,
+    # and no bound series changed its definition between the two generations.
     assert _of_kind(grown, "new_candidate") == [] and _of_kind(grown, "definition_changed") == []
     best_bound = max(r.confidence for r in grown["rec"][1][GDP] if r.confirmation == "confirmed")
     assert all(r.confidence <= best_bound for r in grown["rec"][1][GDP] if r.series.source_id == EUROSTAT)
@@ -407,13 +419,16 @@ def test_binding_stale_comes_from_the_recorded_samples_once_per_bound_series(gro
     bound = {(name, r.indicator_key, series_key(r.series)) for name, records in grown["rec"][1].items()
              for r in records if r.confirmation == "confirmed"}
     assert {(a.demand, a.indicator_key, series_key(a.series)) for a in stale} == bound
-    assert len(stale) == len(bound) == 6 and all(a.details == ("time_end", "frequency") for a in stale)
+    assert len(stale) == len(bound) == 8 and all(a.details == ("time_end", "frequency") for a in stale)
     assert all(a.generation == 2 for a in stale)
     # Both demands subscribe to binding_stale; V07's two IMF series (one is archive-only) and #002's WDI and OECD ones.
     assert {a.demand for a in stale} == {GDP, V07}
     assert sorted(a.series.indicator_code for a in stale if a.demand == V07) == ["GGB_NGDP", "GGXCNL_NGDP"]
+    # 814: OECD's B1GQ is bound for gdp_usd (USD_EXC) and for gdp_lcu (XDC), one series per country (JPN, USA) each.
     assert sorted((a.series.source_id, a.series.indicator_code) for a in stale if a.demand == GDP) == [
-        (OECD, "B1GQ"), (OECD, "B1GQ"), (WDI, "NY.GDP.MKTP.CD"), (WDI, "NY.GDP.MKTP.CN")]
+        (OECD, "B1GQ"), (OECD, "B1GQ"), (OECD, "B1GQ"), (OECD, "B1GQ"), (WDI, "NY.GDP.MKTP.CD"), (WDI, "NY.GDP.MKTP.CN")]
+    assert sorted(a.series.fixed_dimensions["UNIT_MEASURE"] for a in stale if a.series.source_id == OECD) == [
+        "USD_EXC", "USD_EXC", "XDC", "XDC"]
 
 
 def test_definition_changed_when_recorded_wdi_metadata_arrives_in_the_second_generation(definition):

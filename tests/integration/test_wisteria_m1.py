@@ -22,8 +22,9 @@ What m1 CAN show:
   refuses V07 as a whole, naming eu-eurostat, as the plan expects.
 
 What m1 can NOT show (details and the findings behind each are in results/DATUMOJ-WISTERIA-902/summary.md):
-- #002's local-currency indicator has no OECD candidate, and its USD ``source_spread`` is empty because the recorded WDI
-  metadata covers only NY.GDP.MKTP.CN (the local-currency spread is hand-checked for IMF and WDI, Japan only).
+- #002's USD ``source_spread`` is empty because the recorded WDI metadata covers only NY.GDP.MKTP.CN, and its
+  local-currency spread is empty too once OECD's local-currency series (unit "JPY x10^6", a currency code that units.py
+  does not map to XDC) is bound next to IMF's and WDI's (814; before it was hand-checked for IMF and WDI, Japan only).
 - No model and no vector recall (that is 903); every candidate is decided by a simulated person.
 - V13 has no recorded table (tests/fixtures/estat_api/README.md) and ILO (304) is on hold; #003 belongs to 904.
 - Every gold entry is pending_h2, so no real precision/recall exists.
@@ -501,41 +502,70 @@ def test_deterministic_matching_queues_candidates_and_never_auto_binds(pilot):
     gdp = pilot["results"]["three-gdp-reconciliation"]
     # vector=False and model=False: only the deterministic tier runs.
     assert {r.tier for r in gdp.records} == {"deterministic"}
-    # Unit text differs ("current US$" vs "USD" vs "USD_EXC ×10^6"), so nothing auto-binds: a person decides.
+    # Nothing auto-binds: no demand text carries an official code or concept id, so methodology and survey stay
+    # "unknown" and a person decides. The units themselves compare equal through units.py ("current US$" and
+    # "USD_EXC ×10^6" are USD), which is what the unit ranking below uses.
     assert not any(r.auto_bind for r in gdp.records)
+    usd_units = {(r.series.source_id, r.series.indicator_code, r.series.fixed_dimensions.get("UNIT_MEASURE")):
+                 r.compatibility.unit for r in gdp.records if r.indicator_key == "gdp_usd"}
+    assert usd_units["intl-wdi", "NY.GDP.MKTP.CD", None] == usd_units["intl-oecd", "B1GQ", "USD_EXC"] == "same"
+    assert usd_units["intl-wdi", "NY.GDP.MKTP.CN", None] == "different"
     assert len(gdp.queue) == len(gdp.records)
     # Candidates that pass the keyword filter but lack evidence would be listed here; none are.
     assert not gdp.missing_evidence
     # The right series of every source are among the candidates (next to near misses a person rejects), OECD included
-    # (315: its codelist name "Gross domestic product" now matches the gdp_usd examples).
+    # (315: its codelist name "Gross domestic product" matches the gdp_usd examples; 814: the gdp_lcu examples now spell
+    # the OECD and IMF names too, so its local-currency series XDC is a gdp_lcu candidate).
     proposed = {(r.indicator_key, r.series.source_id, r.series.indicator_code, r.series.fixed_dimensions.get("UNIT_MEASURE"))
                 for r in gdp.records}
-    assert {(key, source, code, unit) for key, source, code, dims in GDP_BINDINGS
-            for unit in [dims.get("UNIT_MEASURE")] if (key, source) != ("gdp_lcu", "intl-oecd")} <= proposed
+    assert {(key, source, code, dims.get("UNIT_MEASURE")) for key, source, code, dims in GDP_BINDINGS} <= proposed
     # Nominal-GDP USD candidates of IMF carry both countries of the demand's scope.
     assert {r.series.fixed_dimensions["COUNTRY"] for r in gdp.records
             if r.series.source_id == IMF and r.series.indicator_code == "NGDPD"} == {"JPN", "USA"}
 
 
-def test_oecd_series_is_not_proposed_for_gdp_lcu(pilot):
-    # Finding (matching, 903 / demand wording): the keyword tier needs a shared word between the indicator text
-    # (concept + positive examples) and the profile text. gdp_usd lists "Gross domestic product, current prices" as an
-    # example, so OECD's codelist name "Gross domestic product" matches; gdp_lcu's only example says "GDP (current LCU)"
-    # and the OECD profile never spells "GDP", so no OECD candidate exists for gdp_lcu. A person can only confirm an
-    # existing candidate, so #002's local-currency indicator cannot get its OECD series without the vector/model tier.
+def test_oecd_local_currency_series_are_proposed_for_gdp_lcu(pilot):
+    # 814 (was a 903 finding): the keyword tier needs a shared word between the indicator text (concept + positive
+    # examples) and the profile text. gdp_lcu's only example used to say "GDP (current LCU)" and the OECD profile never
+    # spells "GDP", so OECD had no gdp_lcu candidate. The examples now also spell the OECD and IMF names (only examples
+    # were added, the demand version is unchanged), so OECD's B1GQ with UNIT_MEASURE=XDC is a candidate.
     gdp = pilot["results"]["three-gdp-reconciliation"]
-    assert {r.indicator_key for r in gdp.records if r.series.source_id == "intl-oecd"} == {"gdp_usd"}
+    xdc = [r for r in gdp.records if r.indicator_key == "gdp_lcu" and r.series.source_id == "intl-oecd"
+           and r.series.indicator_code == "B1GQ" and r.series.fixed_dimensions.get("UNIT_MEASURE") == "XDC"]
+    # The recorded OECD sample has two countries (JPN, USA), so two series (not the demand's five countries).
+    assert len(xdc) == 2 and len({r.series.fixed_dimensions["REF_AREA"] for r in xdc}) == 2
+    assert all(r.confirmation == "pending" and not r.auto_bind for r in xdc)
+    assert {r.indicator_key for r in gdp.records if r.series.source_id == "intl-oecd"} == {"gdp_usd", "gdp_lcu"}
     assert {r.indicator_key for r in gdp.records if r.series.source_id == IMF and r.series.indicator_code == "NGDP"} == {
         "gdp_usd", "gdp_lcu"}
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "Known matching-quality gap: keyword overlap ranks GDP (current LCU) above GDP (current US$) for the "
-    "gdp_usd indicator; the unit text differs ('current US$' vs 'USD') and is not used for ranking."))
 def test_us_dollar_series_ranks_first_for_gdp_usd(pilot):
+    # 814: the unit table ranks a series whose unit is the demand's unit (USD) above one in another unit. The first
+    # record overall is IMF's NGDPD (also a USD series, the demand's first preferred source) before and after; what was
+    # wrong is that WDI's local-currency series (current LCU) out-scored its US dollar one (current US$) and IMF's NGDP
+    # (domestic currency) sat above OECD's USD_EXC. The comparison is therefore per source.
     gdp = pilot["results"]["three-gdp-reconciliation"]
     usd = sorted((r for r in gdp.records if r.indicator_key == "gdp_usd"), key=lambda r: -r.confidence)
-    assert usd[0].series.indicator_code == "NY.GDP.MKTP.CD"
+    assert usd[0].series.indicator_code == "NGDPD"
+    # The five best records are exactly the five US dollar series (IMF NGDPD x2 for JPN/USA, WDI CD, OECD USD_EXC x2).
+    assert sorted((r.series.source_id, r.series.indicator_code, r.series.fixed_dimensions.get("UNIT_MEASURE"))
+                  for r in usd[:5]) == [
+        (IMF, "NGDPD", None), (IMF, "NGDPD", None), ("intl-oecd", "B1GQ", "USD_EXC"), ("intl-oecd", "B1GQ", "USD_EXC"),
+        ("intl-wdi", "NY.GDP.MKTP.CD", None)]
+
+    def best(source, code, unit=None):
+        return max(r.confidence for r in usd if r.series.source_id == source and r.series.indicator_code == code
+                   and (unit is None or r.series.fixed_dimensions.get("UNIT_MEASURE") == unit))
+
+    assert best("intl-wdi", "NY.GDP.MKTP.CD") > best("intl-wdi", "NY.GDP.MKTP.CN")
+    assert best(IMF, "NGDPD") > best(IMF, "NGDP")
+    assert best("intl-oecd", "B1GQ", "USD_EXC") > best("intl-oecd", "B1GQ", "XDC")
+    by_code = {r.series.indicator_code: r for r in usd if r.series.source_id == "intl-wdi"}
+    assert "unit same +0.05" in by_code["NY.GDP.MKTP.CD"].reason
+    assert "unit different -0.05" in by_code["NY.GDP.MKTP.CN"].reason
+    # A unit that units.py does not list gets neither a bonus nor a penalty (OECD XDC series carry their currency).
+    assert not any("unit " in r.reason for r in usd if r.series.fixed_dimensions.get("UNIT_MEASURE") == "XDC")
 
 
 def test_matching_findings_for_the_greek_indicators_are_visible(pilot):
@@ -561,6 +591,23 @@ def test_matching_findings_for_the_greek_indicators_are_visible(pilot):
     assert eurostat["deficit_eur"] >= {("B9", "PC_GDP"), ("B9", "MIO_EUR")}
     assert eurostat["debt_eur"] >= {("GD", "PC_GDP"), ("GD", "MIO_EUR")}
     assert not any(r.auto_bind for r in greece.records if r.series.source_id == "eu-eurostat")
+    # 814: generic words (government, gross, general, net ...) no longer bring unrelated series along. The EUR indicators
+    # now propose exactly the debt (GD) and net lending (B9) series of Eurostat and nothing from OECD or WDI, and no GDP
+    # series (B1GQ, NGDP, NGDPD) of any source; V07 has 17 candidates now, it had 32.
+    assert len(greece.records) == 17
+    unrelated = {"B1GQ", "NGDP", "NGDPD", "NY.GDP.MKTP.CN", "NY.GDP.MKTP.CD"}
+    assert not any(r.series.indicator_code in unrelated for key in ("debt_eur", "deficit_eur") for r in by_indicator[key])
+    assert {r.series.source_id for key in ("debt_eur", "deficit_eur") for r in by_indicator[key]} == {"eu-eurostat", IMF}
+    assert {r.series.indicator_code for r in by_indicator["debt_eur"] if r.series.source_id == "eu-eurostat"} == {"GD"}
+    assert {r.series.indicator_code for r in by_indicator["deficit_eur"] if r.series.source_id == "eu-eurostat"} == {"B9"}
+    # Finding: the sector name "general government" is two generic words, kept as one keyword (otherwise the IMF series
+    # named "General government balance", V07's pre-2010 deficit code GGB_NGDP, would not be a candidate for any
+    # indicator). All three V07 indicators spell it in their examples, so IMF's two general-government series still come
+    # along for debt_eur and deficit_eur; the deterministic tier cannot tell them from the right ones (a person rejects).
+    imf_codes = {key: {r.series.indicator_code for r in by_indicator[key] if r.series.source_id == IMF}
+                 for key in ("deficit_pct_gdp", "debt_eur", "deficit_eur")}
+    assert imf_codes["debt_eur"] == imf_codes["deficit_eur"] == {"GGXCNL_NGDP", "GGB_NGDP"}
+    assert imf_codes["deficit_pct_gdp"] >= {"GGXCNL_NGDP", "GGB_NGDP"}
 
 
 def test_eurostat_series_identity_does_not_split_by_period(pilot):
@@ -605,7 +652,10 @@ def test_gdp_run_values_equal_the_recorded_bytes_per_source(pilot, gdp_run):
     expected.update({("gdp_usd", IMF, c, y): v for (c, y), v in usd.items()})
     expected.update({("gdp_lcu", IMF, c, y): v for (c, y), v in lcu.items()})
     expected.update({("gdp_usd", "intl-oecd", c, y): v for (c, y), v in _oecd_values("USD_EXC").items()})
-    assert len(usd) == 10 and len(lcu) == 5 and len(expected) == 20 + 10 + 5 + 10
+    # 814: OECD's local-currency series (UNIT_MEASURE=XDC; JPY for Japan, USD for the USA) is bound to gdp_lcu too.
+    oecd_lcu = _oecd_values("XDC")
+    expected.update({("gdp_lcu", "intl-oecd", c, y): v for (c, y), v in oecd_lcu.items()})
+    assert len(usd) == 10 and len(lcu) == 5 and len(oecd_lcu) == 10 and len(expected) == 20 + 10 + 5 + 10 + 10
     raw = [r for r in rows if r["symbol"] in ("gdp_usd", "gdp_lcu")]
     # One row per (symbol, source, country, year): the sources are never merged, and every value equals the
     # recorded source byte-for-byte as Decimal (source original, not a consensus).
@@ -622,7 +672,7 @@ def test_gdp_rows_resolve_to_recorded_snapshots(pilot, gdp_run):
     oecd = sha((FIX / "oecd_sdmx" / "namain10_JPN-USA_2020-2024.csv").read_bytes())
     digest = {("gdp_usd", IMF): sha((FIX / "imf_weo" / "weo_JPN-USA_NGDPD_2020-2030.csv").read_bytes()),
               ("gdp_lcu", IMF): sha((FIX / "imf_weo" / "weo_JPN_NGDP_2020-2024.csv").read_bytes()),
-              ("gdp_usd", "intl-oecd"): oecd,
+              ("gdp_usd", "intl-oecd"): oecd, ("gdp_lcu", "intl-oecd"): oecd,
               # WDI: the two recorded pages joined into one response (see _parsed).
               ("gdp_usd", "intl-wdi"): pilot["wdi_sha"], ("gdp_lcu", "intl-wdi"): pilot["wdi_sha"]}
     by_id = {c["citation_id"]: c["citation"] for c in citations}
@@ -635,10 +685,10 @@ def test_gdp_rows_resolve_to_recorded_snapshots(pilot, gdp_run):
             (row["source"], digest[row["symbol"], row["source"]])]
         assert all(i["table_key"] and i["obs_id"] for i in inputs)
         checked += 1
-    assert checked == 45
+    assert checked == 55  # 45 before 814, plus OECD's ten local-currency rows
     # The IMF and OECD rows name their release; the WDI rows (no release concept) fall back to the snapshot digest.
     assert {r["release_id"] for r in rows if r["symbol"].startswith("gdp_") and r["source"] == IMF} == {"WEO-2026-OCT"}
-    assert {r["release_id"] for r in rows if r["symbol"] == "gdp_usd" and r["source"] == "intl-oecd"} == {
+    assert {r["release_id"] for r in rows if r["symbol"].startswith("gdp_") and r["source"] == "intl-oecd"} == {
         "DSD_NAMAIN10@DF_TABLE1_EXPENDITURE@2026-11-16T07:54:30Z"}
     assert {r["release_id"] for r in rows if r["symbol"].startswith("gdp_") and r["source"] == "intl-wdi"} == {
         pilot["wdi_sha"]}
@@ -650,15 +700,17 @@ def test_gdp_gaps_list_what_the_samples_lack(gdp_run):
     assert reasons == {
         # DEU, FRA, GBR are not in the recordings of any source.
         ("gdp_usd", "entity_unavailable"), ("gdp_lcu", "entity_unavailable"),
-        # gdp_lcu wants 2 sources: IMF has no recorded USA local-currency series and OECD has no candidate (finding above).
-        ("gdp_lcu", "insufficient_sources"),
+        # gdp_lcu wants 2 sources and has them for both countries now (814: IMF and WDI for Japan, OECD and WDI for the
+        # USA, which IMF's recording lacks), so there is no "insufficient_sources" for it any more.
         # The recorded WDI indicator metadata is of NY.GDP.MKTP.CN only, so CD's scale is unconfirmed and cannot be
         # rescaled (a missing recording, not a defect: the real WDI crawl fetches the metadata of every indicator).
         ("gdp_usd_units", "unconfirmed_scale"),
         # ...which leaves WDI's cell empty, so the USD spread has a missing input everywhere;
         ("spread_usd", "missing_input"),
-        # and the USA local-currency spread has a single source.
-        ("spread_lcu", "insufficient_sources")}
+        # Finding (units.py, not Eltiro matching): OECD's local-currency series carries its currency code as unit ("JPY
+        # x10^6", "USD x10^6"); units.py never maps a currency code to XDC (the same text means another currency in
+        # another country), so with OECD bound the local-currency spread is a unit_mismatch in every Japan and USA cell.
+        ("spread_lcu", "unit_mismatch")}
     assert {g["entity"] for g in gaps if g["reason"] == "entity_unavailable"} == {"DEU", "FRA", "GBR"}
     # Gaps are reported, never filled: the cells are empty, not zero.
     units = {(r["source"], r["country"], r["period"].year): r["value"] for r in rows if r["symbol"] == "gdp_usd_units"}
@@ -672,24 +724,23 @@ def test_gdp_gaps_list_what_the_samples_lack(gdp_run):
     # median 5189197543645.38, range 5189197544000 - 5189196607000 = 937000; today none of it is output.
 
 
-def test_source_spread_of_local_currency_matches_the_hand_computed_values(pilot, gdp_run):
-    _, rows, _, _ = gdp_run
+def test_source_spread_of_local_currency_is_empty_while_oecd_unit_is_a_currency_code(pilot, gdp_run):
+    _, rows, _, gaps = gdp_run
     imf = _imf_values("weo_JPN_NGDP_2020-2024.csv", "NGDP", {"JPN"})
     wdi = {int(i["date"]): Decimal(str(i["value"])) for i in pilot["wdi_rows"]
            if i["indicator"]["id"] == "NY.GDP.MKTP.CN" and i["countryiso3code"] == "JPN" and i["value"] is not None}
-    for year in range(2020, 2025):
-        a, b = imf["JPN", year], wdi[year]
-        median = (a + b) / 2  # two sources: the median is their mean
-        spread = {r["source"]: r for r in rows if r["symbol"] == "spread_lcu" and r["country"] == "JPN"
-                  and r["period"].year == year}
-        assert set(spread) == {IMF, "intl-wdi"}
-        assert spread[IMF]["value"] == a - median and spread["intl-wdi"]["value"] == b - median
-        assert spread[IMF]["spread_range"] == spread["intl-wdi"]["spread_range"] == abs(a - b)
-    # JPN 2020: IMF 554074300000000 and WDI 554074400000000 (both full local-currency values).
+    # JPN 2020: IMF 554074300000000 and WDI 554074400000000 (both full local-currency values): before 814 their spread
+    # was IMF -50000000 and WDI +50000000 (median = mean of the two, range 100000000).
     assert (imf["JPN", 2020], wdi[2020]) == (Decimal(554074300000000), Decimal(554074400000000))
-    first = {r["source"]: r["value"] for r in rows if r["symbol"] == "spread_lcu" and r["country"] == "JPN"
-             and r["period"].year == 2020}
-    assert first == {IMF: Decimal(-50000000), "intl-wdi": Decimal(50000000)}
+    # Finding (units.py, see test_gdp_gaps_list_what_the_samples_lack): now that OECD's local-currency series is a gdp_lcu
+    # candidate and the person bound it, its unit ("JPY x10^6") differs from IMF's and WDI's XDC, and require_same_unit
+    # leaves every Japan and USA cell of the spread empty. The sources are still output, one row per source and year.
+    spread = [r for r in rows if r["symbol"] == "spread_lcu"]
+    assert {(r["source"], r["country"]) for r in spread} == {
+        (IMF, "JPN"), ("intl-wdi", "JPN"), ("intl-oecd", "JPN"), ("intl-wdi", "USA"), ("intl-oecd", "USA")}
+    assert all(r["value"] is None and r["spread_range"] is None for r in spread)
+    assert {(g["country"], g["period"][:4]) for g in gaps if g["symbol"] == "spread_lcu"} == {
+        (country, str(year)) for country in ("JPN", "USA") for year in range(2020, 2025)}
 
 
 # ---------------------------------------------------------------- V07: Greek deficit revision chain
@@ -840,8 +891,12 @@ def test_license_gate_refuses_the_whole_gdp_package_naming_the_no_outflow_source
     # Lineage of the run: IMF (raw_ok), OECD and WDI (no_outflow). The refusal names exactly the no_outflow ones.
     assert _lineage(gdp_run) == {IMF, "intl-oecd", "intl-wdi"}
     # Finding (see the next test): `check_rows` raises at the first offending row, so only that row's no_outflow source
-    # is named (today OECD, whose rows come first), never the raw_ok IMF and not WDI.
-    assert (error.value.code, error.value.sources) == ("no_outflow", ("intl-oecd",))
+    # is named (license_gate.check_rows raises inside its row loop), never the raw_ok IMF and not the other no_outflow
+    # source. Which row is first depends on the order of the bound series, which the executor takes in match order and
+    # 814 changed (unit ranking: WDI's US dollar series no longer ties with OECD's, which used to come first; OECD's
+    # local-currency series is bound too). WDI is the one named now (before: OECD); I did not trace the row order
+    # further than that, the observed result is what is asserted.
+    assert (error.value.code, error.value.sources) == ("no_outflow", ("intl-wdi",))
     # Nothing was written: no data file and no partial bundle (receipts of intake are the only outbox files).
     assert sorted((root / "consumer" / "outbox").rglob("*")) == before
 
@@ -992,3 +1047,4 @@ def test_gap_reports_and_scorer_state(pilot, gdp_run, v07_run):
         "gold_entries_with_recorded_series": recorded,
         "scorer": scored.model_dump(mode="json"),
     }, ensure_ascii=False, indent=2, default=str) + "\n", encoding="utf-8")
+

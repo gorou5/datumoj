@@ -32,10 +32,17 @@ from datumoj.eltiro.models import (
     content_hash,
     series_dimensions,
 )
+from datumoj.eltiro.units import UNIT_CODES, canonical_unit
 from datumoj.rikolto.core.contracts import CatalogStore, ChunkStore, Embedder, ObservationStore
 from datumoj.rikolto.core.models import GenerationToken
 
 MAX_K = 50
+# Version of the matching algorithm. It is part of the matching configuration (see _matching_config), so a stored
+# result made by another version is never reused: raise it whenever scoring, keywords or candidate rules change.
+# 1: implicit (keyword overlap without generic words or units); 2: generic-word list, unit ranking (WISTERIA-814).
+MATCH_ALGORITHM = 2
+# Confidence added/removed when the demand unit and the profile unit are listed in units.py and agree/differ.
+UNIT_BONUS = 0.05
 # Codes are whole ASCII tokens containing digits or structured separators.
 _CODE = re.compile(r"(?<![\w./:-])[A-Za-z0-9]+(?:[._:/-][A-Za-z0-9]+)*(?!\w|[._:/-][A-Za-z0-9])")
 
@@ -49,12 +56,38 @@ def _normal(text: str) -> str:
     return unicodedata.normalize("NFKC", text).casefold().strip()
 
 
+# Fixed list of words that carry no concept on their own. It is part of the algorithm (MATCH_ALGORITHM), the same for every
+# generation and every set of profiles: it is never derived from document frequencies. A generic word is neither a keyword
+# hit nor part of the confidence numerator or denominator.
+_FUNCTION_WORDS = frozenset({
+    "a", "an", "and", "or", "of", "the", "in", "on", "at", "to", "for", "by", "with", "from", "per", "as", "is", "are",
+    "be", "not", "than", "that", "this", "its", "it",
+})
+# Words that statistical series names use for many unrelated concepts: V07's "Government consolidated gross debt" and
+# "Net lending (+)/net borrowing (-), general government" made IMF/OECD/WDI GDP series candidates of the Eurostat debt
+# and deficit indicators (WISTERIA-903 findings); the qualifier is not the concept.
+_STAT_GENERIC = frozenset({"total", "general", "government", "gross", "net", "rate", "rates", "data", "other", "all", "index"})
+_GENERIC_WORDS = _FUNCTION_WORDS | _STAT_GENERIC
+# Terms made of generic words that still name a concept: "general government" is the SNA sector, and IMF's pre-2010
+# deficit series is called just "General government balance" (V07's GGB_NGDP shares no other word with V07's examples).
+_GENERIC_TERMS = frozenset({"general government"})
+# CJK bigrams of the same kind, listed only where a test shows the noise: the three bigrams of "\u4e00\u822c\u653f\u5e9c" (general
+# government, in V07's concept texts).
+_GENERIC_CJK = frozenset({"\u4e00\u822c", "\u822c\u653f", "\u653f\u5e9c"})
+
+
 def _keywords(text: str) -> set[str]:
     # Latin words and CJK bigrams permit partial Japanese/Chinese phrase recall.
-    words = set(re.findall(r"[^\W_]+", _normal(text)))
-    for run in re.findall(r"[\u3040-\u30ff\u3400-\u9fff]+", _normal(text)):
+    normal = _normal(text)
+    words = set(re.findall(r"[^\W_]+", normal))
+    for run in re.findall(r"[\u3040-\u30ff\u3400-\u9fff]+", normal):
         words.update(run[i:i + 2] for i in range(len(run) - 1))
-    return words
+    # Generic words never match alone, but a listed term made of them is one keyword.
+    flat = re.sub(r"\s+", " ", normal)
+    terms = {t for t in _GENERIC_TERMS if re.search(rf"(?<!\w){t}(?!\w)", flat)}
+    # Single ASCII letters are fragments ("U.S." -> u, s; "country's" -> s), not words.
+    kept = {w for w in words - _GENERIC_WORDS - _GENERIC_CJK if not (len(w) == 1 and w.isascii() and w.isalpha())}
+    return kept | terms
 
 
 def _profile_text(profile: SeriesProfile) -> str:
@@ -62,10 +95,44 @@ def _profile_text(profile: SeriesProfile) -> str:
                      for _, text in sorted(values.items()))
 
 
+def _profile_unit(profile):
+    """The profile's unit as a comparable code (units.py table; an unlisted unit stays its own text)."""
+    return canonical_unit(profile.series.source_id, profile.unit, scale_confirmed=profile.scale.multiplier is not None)
+
+
+_UNIT_CODES = frozenset(c.casefold() for c in UNIT_CODES.values())
+
+
+def _listed_unit(profile):
+    """True only when canonical_unit found the profile's unit in the table (it returns an unlisted unit unchanged)."""
+    source, unit = profile.series.source_id, profile.unit
+    if (source, unit) in UNIT_CODES:
+        return True
+    # With a confirmed scale canonical_unit drops the OECD "x10^n" suffix first; then the remaining text must be listed.
+    return (profile.scale.multiplier is not None and canonical_unit(source, unit, scale_confirmed=True) != unit
+            and (source, unit.partition(" ×10^")[0]) in UNIT_CODES)
+
+
+def _unit_adjustment(indicator, profile):
+    """(+/- confidence, reason) from the explicit unit table only; an unlisted unit is never inferred from its wording.
+
+    Both sides must be known: the profile's unit is listed in UNIT_CODES for its source and the demand's unit is one
+    of the table's codes (USD, XDC, PERCENT). Demand units written otherwise (EUR, percent_of_gdp) are left alone.
+    """
+    if indicator.unit is None or profile.unit is None:
+        return 0.0, None
+    wanted = indicator.unit.strip().casefold()
+    if wanted not in _UNIT_CODES or not _listed_unit(profile):
+        return 0.0, None
+    if _profile_unit(profile).casefold() == wanted:
+        return UNIT_BONUS, f"unit same +{UNIT_BONUS}"
+    return -UNIT_BONUS, f"unit different -{UNIT_BONUS}"
+
+
 def _compatibility(indicator, profile, official):
     unit = "unknown"
     if indicator.unit is not None and profile.unit is not None:
-        unit = "same" if indicator.unit.strip().casefold() == profile.unit.strip().casefold() else "different"
+        unit = "same" if indicator.unit.strip().casefold() == _profile_unit(profile).strip().casefold() else "different"
     return Compatibility(unit=unit, methodology="same" if official else "unknown",
                          survey="same" if official else "unknown")
 
@@ -199,7 +266,8 @@ def _matching_config(demand, consumer, deterministic, vector, embedder, k):
             raise ValueError("invalid embedding model identity")
         model = [embedder.model, embedder.dim]
     return content_hash({"demand": demand.model_dump(mode="json"), "consumer": consumer.model_dump(mode="json"),
-                         "deterministic": deterministic, "vector": vector, "model": model, "k": k}), model
+                         "deterministic": deterministic, "vector": vector, "model": model, "k": k,
+                         "algorithm": MATCH_ALGORITHM}), model
 
 
 def match_demand(
@@ -296,13 +364,17 @@ def match_demand(
                 tier = "vector" if n in vector_scores else "deterministic"
                 confidence = 0.8 * vector_scores[n] if n in vector_scores else 0.0
                 reasons.append("local vector recall" if n in vector_scores else "carried human decision")
-            confidence = round(min(1.0, confidence + (0.02 if preferred else 0.0)), 6)
+            # A carried decision (no recall score) keeps confidence 0; only real matches are ranked by unit.
+            unit_delta, unit_reason = _unit_adjustment(indicator, profile) if det_hit or n in vector_scores else (0.0, None)
+            confidence = round(max(0.0, min(1.0, confidence + (0.02 if preferred else 0.0) + unit_delta)), 6)
             if official:
                 reasons.append("official code defines methodology and survey")
             if negatives:
                 reasons.append("counterexample #" + ",#".join(map(str, negatives)))
             if preferred:
                 reasons.append("preferred source +0.02")
+            if unit_reason:
+                reasons.append(unit_reason)
             if prior != "pending":
                 reasons.append("human decision carried within demand version")
             auto_bind = bool(det_hit and official and not negatives and prior != "rejected"
