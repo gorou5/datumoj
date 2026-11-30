@@ -313,7 +313,15 @@ def test_duplicate_entries_are_refused(cloud, data, tmp_path):
 
 
 def test_rejected_intake_is_a_result_not_a_failure(cloud, data, tmp_path):
-    result = go(cloud, data, tmp_path, f"{GDP},japan-monthly-earnings-revisions")
+    # V13 v1 named intl-ilo (not registered: 304 is on hold) and was rejected; v2 dropped it, so the rejected demand
+    # here is that v1 text in a test-only demand directory.
+    demands = tmp_path / "demands"
+    demands.mkdir()
+    (demands / f"{GDP}.yaml").write_bytes((ROOT / f"eval/eltiro/demands/{GDP}.yaml").read_bytes())
+    v13 = (ROOT / "eval/eltiro/demands/japan-monthly-earnings-revisions.yaml").read_text(encoding="utf-8")
+    v13 = v13.replace("preferred_sources: [jp-estat-files, intl-oecd]", "preferred_sources: [jp-estat-files, intl-ilo]")
+    (demands / "japan-monthly-earnings-revisions.yaml").write_text(v13, encoding="utf-8")
+    result = go(cloud, data, tmp_path, f"{GDP},japan-monthly-earnings-revisions", demands_dir=demands)
     assert result["exit_status"] == 0 and result["accepted"] == 1
     by_id = {d["demand_id"]: d for d in load(tmp_path)["demands"]}
     assert by_id["japan-monthly-earnings-revisions"]["intake"]["conclusion"] == "rejected"

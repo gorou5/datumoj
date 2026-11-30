@@ -398,7 +398,7 @@ def test_real_license_levels_of_the_four_sources(pilot):
 def test_pilot_demands_as_written_are_accepted_or_rejected_for_the_right_source(pilot):
     # #002 and V07 are accepted without any rewriting; the control is the m1 gate control (not a pilot text).
     # V13 (japan-monthly-earnings-revisions) prefers jp-estat-files (registered, but this consumer is not
-    # authorized for it; its table 4 is not recorded) and intl-ilo (not registered: 304 is on hold).
+    # authorized for it; its table 4 is not recorded); v2 dropped intl-ilo (not registered: 304 is on hold).
     # #003 (trade-mirror) prefers intl-un-comtrade (the registered id is intl-comtrade) and intl-wto (registered, not
     # authorized here; WTO has no bilateral goods trade, 311 was cancelled).
     assert pilot["intake"] == {"accepted": 3, "rejected": 2}
