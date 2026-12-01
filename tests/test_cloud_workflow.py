@@ -47,7 +47,7 @@ def test_triggers_concurrency_permissions_and_timeout(workflow_path):
 
 
 def test_secrets_are_only_env_references_and_no_public_storage_vars(workflow_path):
-    secrets = SECRETS if workflow_path.stem == "cloud-run" else SECRETS - {"ESTAT_APP_ID"}
+    secrets = SECRETS | {"COMTRADE_API_KEY"} if workflow_path.stem == "cloud-run" else SECRETS - {"ESTAT_APP_ID"}
     workflow = load(workflow_path)
     references = []
 
@@ -228,6 +228,15 @@ def test_run_now_input_rejects_unsafe_characters(tmp_path, run_now):
     response = _run_enable(tmp_path, "", run_now)
     assert response.returncode != 0 and response.stdout == ""
     assert not (tmp_path / "injected").exists()
+
+
+def test_comtrade_key_comes_only_from_the_secret_on_the_writer_step():
+    steps = load(WORKFLOWS / "cloud-run.yml")["jobs"]["run"]["steps"]
+    step = next(s for s in steps if s.get("name") == "Run due sources and publish")
+    assert step["env"]["COMTRADE_API_KEY"] == "${{ secrets.COMTRADE_API_KEY }}"
+    # The script never touches the value: the crawler reads the environment variable itself.
+    assert "COMTRADE" not in step["run"]
+    assert not any("COMTRADE" in str(s) for s in steps if s is not step)
 
 
 def test_run_enable_is_an_env_input_and_schedule_has_no_inputs():
