@@ -346,12 +346,14 @@ def _eltiro_step():
                 if s.get("name", "").startswith("Run Eltiro"))
 
 
-def _run_eltiro(tmp_path, demands, bindings=None):
+def _run_eltiro(tmp_path, demands, bindings=None, mode=None):
     uv = tmp_path / "uv"
     uv.write_text(f"#!{sys.executable}\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n")
     uv.chmod(0o755)
-    env = {**os.environ, "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"], "RUNNER_TEMP": str(tmp_path),
-           "DEMANDS": demands, **({} if bindings is None else {"BINDINGS": bindings})}
+    env = {**{k: v for k, v in os.environ.items() if k != "MODE"},
+           "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"], "RUNNER_TEMP": str(tmp_path),
+           "DEMANDS": demands, **({} if bindings is None else {"BINDINGS": bindings}),
+           **({} if mode is None else {"MODE": mode})}
     return subprocess.run(["bash", "--noprofile", "--norc", "-c", _eltiro_step()["run"]], cwd=tmp_path,
                           env=env, capture_output=True, text=True, check=False)
 
@@ -363,9 +365,11 @@ def test_eltiro_run_is_manual_read_only_and_shares_the_cloud_concurrency_group()
     workflow = load(WORKFLOWS / "eltiro-run.yml")
     assert set(workflow["on"]) == {"workflow_dispatch"} and "schedule" not in workflow["on"]
     inputs = workflow["on"]["workflow_dispatch"]["inputs"]
-    assert set(inputs) == {"demands", "bindings"}
+    assert set(inputs) == {"demands", "bindings", "mode"}
     assert inputs["demands"]["default"] == "three-gdp-reconciliation" and inputs["demands"]["type"] == "string"
     assert inputs["bindings"]["default"] == "" and inputs["bindings"]["type"] == "string"
+    assert inputs["mode"]["default"] == "run" and inputs["mode"]["type"] == "choice"
+    assert inputs["mode"]["options"] == ["run", "refresh"]
     assert workflow["concurrency"] == load(WORKFLOWS / "cloud-run.yml")["concurrency"]
     assert workflow["permissions"] == {"contents": "read"}
     job = workflow["jobs"]["run"]
@@ -384,6 +388,7 @@ def test_eltiro_run_secrets_are_read_r2_env_only_on_the_script_step():
     assert "ESTAT_APP_ID" not in str(steps) and "vars." not in str(steps)
     assert command["env"]["DATUMOJ_RAW_BACKEND"] == "s3" and command["env"]["DATUMOJ_VECTORS"] == "off"
     assert command["env"]["DEMANDS"] == "${{ inputs.demands }}" and command["env"]["BINDINGS"] == "${{ inputs.bindings }}"
+    assert command["env"]["MODE"] == "${{ inputs.mode }}"
     assert command["shell"] == "bash" and "set -euo pipefail" in command["run"] and "${{" not in command["run"]
     assert "scripts/eltiro_cloud.py" in command["run"] and "uv run --frozen" in command["run"]
     for step in steps:
@@ -410,6 +415,24 @@ def test_eltiro_run_inputs_become_literal_arguments(tmp_path, demands, bindings,
     assert response.returncode == 0 and response.stderr == ""
     assert json.loads(response.stdout) == [*ELTIRO, str(tmp_path / "eltiro-data"), str(tmp_path / "eltiro-output"),
                                            f"--demands={demands}", *extra]
+
+
+@pytest.mark.parametrize("mode,extra", [("run", []), ("refresh", ["--mode=refresh"])])
+def test_eltiro_run_mode_input_accepts_run_and_refresh(tmp_path, mode, extra):
+    response = _run_eltiro(tmp_path, "a1", "list.yaml", mode)
+    assert response.returncode == 0 and response.stderr == ""
+    assert json.loads(response.stdout) == [*ELTIRO, str(tmp_path / "eltiro-data"), str(tmp_path / "eltiro-output"),
+                                           "--demands=a1", "--bindings=eval/eltiro/bindings/list.yaml", *extra]
+
+
+@pytest.mark.parametrize("mode", [
+    "", "Run", "REFRESH", "refresh ", " run", "run\n", "run,refresh", "other", "*", "r*", "--mode=refresh",
+    "refresh;touch injected", "$(touch injected)", "refresh`touch injected`",
+])
+def test_eltiro_run_rejects_any_other_mode(tmp_path, mode):
+    response = _run_eltiro(tmp_path, "three-gdp-reconciliation", mode=mode)
+    assert response.returncode != 0 and response.stdout == ""
+    assert not (tmp_path / "injected").exists()
 
 
 @pytest.mark.parametrize("demands", [

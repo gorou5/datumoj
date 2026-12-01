@@ -81,8 +81,30 @@ def raw_meter():
         events.unregister("after-call.s3.GetObject", count)
 
 
+def generation_history(root):
+    """Numbers of the valid published generations, newest first (read-only; nothing is written under ``root``)."""
+    from datumoj.rikolto import wiring
+
+    manager = wiring.build_state(root)
+    try:
+        return [item.generation for item in manager.list()]
+    finally:
+        manager.store._client.close()
+
+
 def restore_latest(root):
     """Restore the newest valid generation. Raw objects are only checked for existence, never downloaded."""
+    history = generation_history(root)
+    # An empty history has nothing to name: the restore itself then fails.
+    return restore_generation(root, history[0] if history else None, latest=True)
+
+
+def restore_generation(root, generation, *, latest=False):
+    """Restore one generation of the valid history, verified, into the new or empty ``root`` (read-only on the store).
+
+    Afterwards the history must still hold it; with ``latest`` it must also still be the newest one.
+    Raw objects are only checked for existence, never downloaded.
+    """
     from pull_check import _count
 
     from datumoj.rikolto import wiring
@@ -91,15 +113,20 @@ def restore_latest(root):
 
     manager = wiring.build_state(root)
     try:
-        report = manager.restore(root, raw="remote")
-        generation = _count(report["generation"])
-        if generation == 0 or report["verified"] is not True:
+        if generation is not None and all(item.generation != generation for item in manager.list()):
+            raise Failure("generation_not_found")
+        report = manager.restore(root, generation, raw="remote")
+        restored = _count(report["generation"])
+        if restored == 0 or report["verified"] is not True:
             raise Failure("unverified_generation")
-        # Same pointer recheck as pull(): the restored generation must still be the latest valid one.
+        if generation is not None and restored != generation:
+            raise Failure("generation_mismatch")
+        generation = restored
+        # Same pointer recheck as pull(): the restored generation must still be a valid (or still the latest) one.
         history = manager.list()
-        if not history or history[0].generation != generation:
+        selected = next((item for item in history[:1 if latest else None] if item.generation == generation), None)
+        if selected is None:
             raise Failure("generation_changed")
-        selected = history[0]
         record = {
             "generation": generation, "created_at": selected.created_at.isoformat(),
             "pulled_at": datetime.now(UTC).isoformat(), "writer": selected.writer.model_dump(mode="json"),
