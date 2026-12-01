@@ -9,9 +9,7 @@ max_total_bytes: 1073741824
 max_files: 200
 schedule: manual
 needs_key: env:COMTRADE_API_KEY
-# 待补：key_header: Ocp-Apim-Subscription-Key
-# core/registry.py 的明文 key 检查要求名字含 "key" 的字段值以 env: 开头，会拒绝 key_header，
-# 一写上整个 sources/ 目录都加载失败；契约不在本任务范围，见 results/DATUMOJ-WISTERIA-305/summary.md。
+key_header: Ocp-Apim-Subscription-Key
 license:
   name: UN Comtrade License Agreement
   url: https://comtradeplus.un.org/en/license-agreement
@@ -23,7 +21,7 @@ license:
   verified_at: null
 scope:
   raw_retention_days: 2
-  pairs: [[842, 156], [276, 251], [392, 410]]
+  pairs: [[842, 156], [276, 251], [392, 410], [392, 842]]
   start_year: 2015
   end_year: 2024
   flows: [X, M]

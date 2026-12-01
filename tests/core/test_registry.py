@@ -114,6 +114,41 @@ def test_rejects_plaintext_key_without_echoing_it(tmp_path):
     assert secret not in str(error.value)
 
 
+def test_accepts_key_header_as_a_request_header_name(tmp_path):
+    _write(tmp_path, "jp-example.yaml",
+           _source(needs_key="env:EXAMPLE_API_KEY", key_header="Ocp-Apim-Subscription-Key"))
+
+    spec = load_registry(tmp_path).get("jp-example")
+
+    assert spec is not None and spec.key_header == "Ocp-Apim-Subscription-Key"
+
+
+@pytest.mark.parametrize("value", [
+    "env:EXAMPLE_API_KEY", "X Api Key", "X-Api-Key: leaked-marker", "X-Api:Key", "leaked_marker", "X-Api-Key\n",
+    "", 12345, ["leaked-marker"], {"value": "leaked-marker"},
+])
+def test_rejects_key_header_that_is_not_a_header_name_without_echoing_it(tmp_path, value):
+    _write(tmp_path, "jp-example.yaml", _source(needs_key="env:EXAMPLE_API_KEY", key_header=value))
+
+    with pytest.raises(RegistryError, match=r"jp-example\.yaml: key_header: 必须是请求头名称") as error:
+        load_registry(tmp_path)
+    assert "leaked" not in str(error.value) and "EXAMPLE_API_KEY" not in str(error.value)
+
+
+@pytest.mark.parametrize("overrides,field", [
+    ({"api_key": "private-value"}, r"api_key"),
+    ({"Key_Header": "private-value"}, r"Key_Header"),
+    ({"scope": {"key_header": "private-value"}}, r"scope\.key_header"),
+    ({"scope": {"auth": [{"api_key": "private-value"}]}}, r"scope\.auth\[0\]\.api_key"),
+])
+def test_other_fields_named_like_keys_still_need_env_references(tmp_path, overrides, field):
+    _write(tmp_path, "jp-example.yaml", _source(**overrides))
+
+    with pytest.raises(RegistryError, match=rf"jp-example\.yaml: {field}: 凭据必须写成 env:NAME") as error:
+        load_registry(tmp_path)
+    assert "private-value" not in str(error.value)
+
+
 def test_rejects_empty_scope(tmp_path):
     _write(tmp_path, "jp-example.yaml", _source(scope={}))
 

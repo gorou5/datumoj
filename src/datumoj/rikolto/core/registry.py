@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,8 @@ from pydantic import ValidationError
 
 from datumoj.rikolto.core.contracts import Registry, RegistryError, SourceSpec
 from datumoj.rikolto.core.models import Outflow, Redistribution
+
+_HEADER_NAME = re.compile(r"[A-Za-z0-9-]+")
 
 
 class RegistryImpl:
@@ -33,6 +36,11 @@ def _check_plaintext_keys(data: Any, path: Path, field: str = "") -> None:
         for key, value in data.items():
             name = str(key)
             field_path = f"{field}.{name}" if field else name
+            if field_path == "key_header":
+                # 顶层 key_header 只是请求头名称（值在发请求时从 needs_key 取）；错误里不回显写进来的内容。
+                if value is not None and (not isinstance(value, str) or not _HEADER_NAME.fullmatch(value)):
+                    raise RegistryError(f"{path}: {field_path}: 必须是请求头名称（字母、数字、连字符）")
+                continue
             if (any(part in name.casefold() for part in ("key", "token", "secret"))
                     and value is not None and (not isinstance(value, str) or not value.startswith("env:"))):
                 raise RegistryError(f"{path}: {field_path}: 凭据必须写成 env:NAME")

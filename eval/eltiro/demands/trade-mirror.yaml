@@ -18,7 +18,7 @@ indicators:
   - key: exports_usd
     concept: 日本为报告方、美国为伙伴方的年度货物出口总额，当年美元，FOB
     unit: USD
-    preferred_sources: [intl-un-comtrade, intl-wto]
+    preferred_sources: [intl-comtrade, intl-wto]
     min_sources: 2
     keep_separate_by: [source, release, methodology]
     examples:
@@ -27,7 +27,7 @@ indicators:
   - key: imports_usd
     concept: 美国为报告方、日本为伙伴方的年度货物进口总额，当年美元，保留来源估价口径
     unit: USD
-    preferred_sources: [intl-un-comtrade, intl-wto]
+    preferred_sources: [intl-comtrade, intl-wto]
     min_sources: 2
     keep_separate_by: [source, release, methodology]
     examples:

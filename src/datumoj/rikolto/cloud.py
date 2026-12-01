@@ -1458,12 +1458,19 @@ def _round(*, work_dir, max_embed, max_minutes, reserve_minutes, embed_only, no_
                         due = _due(scheduler, root)
                         if run_now:
                             # Named sources skip their interval and go first; switched-off ones stay off.
-                            enabled = {row["source_id"] for row in scheduler.status()["sources"]
-                                       if row["effective_enabled"]}
-                            first = [source_id for source_id in run_now if source_id in enabled]
+                            runnable = {row["source_id"] for row in scheduler.status()["sources"]
+                                        if row["effective_enabled"]}
+                            # A manual source registered after control.json was written has no switch entry:
+                            # naming it is the human start. Run it this once without writing a switch;
+                            # an explicit entry or the master switch still keeps it off.
+                            control = read_control(root)
+                            if control["enabled"]:
+                                runnable |= {spec.id for spec in scheduler.sources.values()
+                                             if spec.schedule == "manual" and spec.id not in control["sources"]}
+                            first = [source_id for source_id in run_now if source_id in runnable]
                             due = first + [source_id for source_id in due if source_id not in first]
                             result["run_now"] = first
-                            result["run_now_skipped"] = [s for s in run_now if s not in enabled]
+                            result["run_now_skipped"] = [s for s in run_now if s not in runnable]
                         result["due"] = len(due)
                         remaining = max_embed
                         pipeline = getattr(deps, "pipeline_deps", None)

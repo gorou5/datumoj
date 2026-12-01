@@ -33,17 +33,15 @@ from tests.parsers.test_un_comtrade import (
 ROOT = Path(__file__).parents[2]
 KEY_ENV = "COMTRADE_API_KEY"
 KEY_HEADER = "Ocp-Apim-Subscription-Key"
-YAML = load_registry(ROOT / "sources").get("intl-comtrade")
-assert YAML is not None
-# core/registry.py rejects `key_header: Ocp-Apim-Subscription-Key` in a source yaml (its plaintext-key check
-# wants every field named *key* to start with "env:"), so the yaml cannot carry it yet; see summary.md.
-# Everything below runs on the yaml's spec plus the header the source is meant to declare.
-REAL = YAML.model_copy(update={"key_header": YAML.key_header or KEY_HEADER})
+REAL = load_registry(ROOT / "sources").get("intl-comtrade")
+assert REAL is not None
+# The pairs that have synthetic data samples; the registered Japan-US pair has its own URL test below.
 PAIRS = [(842, 156), (276, 251), (392, 410)]
 REPORTERS = [842, 156, 276, 251, 392, 410]  # plan order: the first country of each pair, then its partner
 PARTNER = {a: b for a, b in PAIRS} | {b: a for a, b in PAIRS}
 YEARS = (2022, 2023)
-SPEC = REAL.model_copy(update={"scope": {**REAL.scope, "start_year": 2022, "end_year": 2023}})
+SPEC = REAL.model_copy(update={"scope": {
+    **REAL.scope, "pairs": [list(pair) for pair in PAIRS], "start_year": 2022, "end_year": 2023}})
 LATER = T0 + timedelta(days=7)
 
 
@@ -240,7 +238,7 @@ def test_a_source_without_key_header_fails_the_run_instead_of_asking_without_a_k
         seen.append(str(request.url))
         return httpx.Response(404, stream=httpx.ByteStream(b""))
 
-    report, manifest = run_real(SPEC.model_copy(update={"key_header": None}), handler)  # the yaml as committed today
+    report, manifest = run_real(SPEC.model_copy(update={"key_header": None}), handler)
     assert seen == [] and manifest.snapshots_for(SPEC.id) == []
     assert report.failures == {"plan_error": 1} and "key_header" in report.stop_reason
 
@@ -315,13 +313,12 @@ def test_a_reporter_in_two_pairs_gets_one_getda_and_both_partners():
 def test_registered_source_matches_the_agreed_scope_and_license():
     assert (REAL.kind, REAL.schedule, REAL.base_url, REAL.allowed_hosts) == (
         "un_comtrade", "manual", BASE, ["comtradeapi.un.org"])
-    assert (YAML.needs_key, YAML.rate_per_sec) == (f"env:{KEY_ENV}", 0.5)
-    assert YAML.key_header in (None, KEY_HEADER)  # None until core/registry.py accepts key_header in yaml
+    assert (REAL.needs_key, REAL.key_header, REAL.rate_per_sec) == (f"env:{KEY_ENV}", KEY_HEADER, 0.5)
     lic = REAL.license
     assert lic.url == "https://comtradeplus.un.org/en/license-agreement" and lic.attribution == "Source: UN Comtrade."
     assert (lic.usage_scope, lic.redistribution, lic.outflow, lic.cloud_model_ok) == (
         UsageScope.internal_only, "unverified", Outflow.no_outflow, False)
-    assert REAL.scope["pairs"] == [[842, 156], [276, 251], [392, 410]]
+    assert REAL.scope["pairs"] == [[842, 156], [276, 251], [392, 410], [392, 842]]
     assert (REAL.scope["start_year"], REAL.scope["end_year"], REAL.scope["flows"], REAL.scope["cmdCode"]) == (
         2015, 2024, ["X", "M"], "TOTAL")
     assert next_due(REAL.schedule, None, T0) is None  # manual: never due, only a person starts it
@@ -333,7 +330,29 @@ def test_registered_source_plans_getda_for_every_reporter_and_year_within_max_fi
     assert {t.meta["reporter"] for t in tasks} == set(REPORTERS)
     assert {t.meta["year"] for t in tasks} == set(range(2015, 2025))
     assert all(t.url.startswith(f"{BASE}public/v1/getDA/C/A/HS?reporterCode=") for t in tasks)
-    assert 60 + 60 <= REAL.max_files  # a getDA and a data request for each reporter-year
+    data = sum(len(t.meta["partners"]) for t in tasks)
+    assert data == 80 and len(tasks) + data <= REAL.max_files  # Japan and the United States have two partners each
+
+
+def test_japan_us_pair_requests_both_reporters_for_every_year_of_demand_003():
+    assert [392, 842] in REAL.scope["pairs"]
+    years = range(2018, 2024)  # eval/eltiro/demands/trade-mirror.yaml
+    spec = REAL.model_copy(update={"scope": {**REAL.scope, "pairs": [[392, 842]], "start_year": 2018, "end_year": 2023}})
+    responses = {}
+    for reporter, partner in ((392, 842), (842, 392)):
+        for year in years:
+            responses[release_url(reporter, year)] = FakeResponse(200, release_bytes(reporter, year))
+            # No Japan-US data sample: the crawler only stores a data body, it never reads it.
+            responses[data_url(reporter, partner, year)] = FakeResponse(200, b"{}")
+    fetcher, _ = run(FakeManifest(), FakeRawStore(), responses, spec=spec)
+    assert fetcher.requests == [
+        url for reporter, partner in ((392, 842), (842, 392)) for year in years
+        for url in (release_url(reporter, year), data_url(reporter, partner, year))]
+    assert ("https://comtradeapi.un.org/data/v1/get/C/A/HS?reporterCode=392&partnerCode=842&period=2018"
+            "&flowCode=X,M&cmdCode=TOTAL&partner2Code=0&customsCode=C00&motCode=0") in fetcher.requests
+    # With the whole registered scope both directions are planned next to the older partners.
+    partners = {t.meta["reporter"]: t.meta["partners"] for t in UnComtradeCrawler().plan(context(REAL))}
+    assert partners[392] == [410, 842] and partners[842] == [156, 392]
 
 
 def test_catalog_file_matches_the_export(tmp_path):
