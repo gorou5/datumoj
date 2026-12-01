@@ -53,10 +53,12 @@ def test_gold_covers_every_indicator_with_evidenced_positive_and_negative():
             assert entry.evidence.note.strip()
             if entry.status == "pending_h2":
                 assert entry.pending_reason
-        # Never turn an all-pending corpus into a green checkpoint.
+        # Without predictions nothing passes; a gold set with no verified positive is not even evaluable.
         report = score_matches([gold], [], load_thresholds(CORPUS / "thresholds.yaml"))
-        assert not report.passed and not report.overall.evaluated
-        assert len(report.skipped_gold) == len(gold.entries)
+        assert not report.passed
+        verified_positive = any(e.status == "verified" and e.expected == "positive" for e in gold.entries)
+        assert report.overall.evaluated is verified_positive
+        assert len(report.skipped_gold) == sum(entry.status == "pending_h2" for entry in gold.entries)
 
 
 @pytest.fixture

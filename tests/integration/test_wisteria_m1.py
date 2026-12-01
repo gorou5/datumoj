@@ -27,7 +27,7 @@ What m1 can NOT show (details and the findings behind each are in results/DATUMO
   does not map to XDC) is bound next to IMF's and WDI's (814; before it was hand-checked for IMF and WDI, Japan only).
 - No model and no vector recall (that is 903); every candidate is decided by a simulated person.
 - V13 has no recorded table (tests/fixtures/estat_api/README.md) and ILO (304) is on hold; #003 belongs to 904.
-- Every gold entry is pending_h2, so no real precision/recall exists.
+- Gold for #002 and V07 is verified against R2 generation 92; the score is reported, not gated (0.4).
 - Tests whose comment starts with ``Finding:`` assert today's behaviour of Eltiro or a source implementation that
   is not what the demand text asks for; they are listed in the summary together with the task that should fix them.
 The only place that does not use the real license levels is ``test_package_with_synthetic_raw_ok_license`` (a
@@ -1009,34 +1009,25 @@ def test_gap_reports_and_scorer_state(pilot, gdp_run, v07_run):
     assert kinds["greece-deficit-revision-chain"] == {"deficit_pct_gdp": set(), "debt_eur": set(), "deficit_eur": set()}
     gold = [load_gold(GOLD / f"{name}.yaml") for name in reports]
     scored = score_matches(gold, records, load_thresholds(ROOT / "eval/eltiro/thresholds.yaml"))
-    # All gold is pending_h2: nothing is evaluated, and the checkpoint cannot claim a pass.
-    assert scored.overall.evaluated is False and scored.passed is False
-    assert len(scored.skipped_gold) == sum(len(g.entries) for g in gold)
-    # Which gold entries now have a recorded series behind them (for a person to decide on `verified`; eval/ is not
-    # changed here). The gold SeriesIdentity (table_key, fixed_dimensions) still differs from the real ones, so none is a
-    # drop-in. OECD gold entries have no code: their currency (USD/LCU) maps to UNIT_MEASURE USD_EXC/XDC of B1GQ.
-    live = {(p.series.source_id, p.series.indicator_code, p.series.table_key, p.series.fixed_dimensions.get("unit"),
-             p.series.fixed_dimensions.get("UNIT_MEASURE")) for p in pilot["profiles"]}
+    # Gold for #002 and V07 was verified against R2 generation 92 (2026-12-01). Every candidate that is not rejected
+    # counts as a prediction, so precision stays far below the 0.95 threshold: 0.4 reports the score and does not gate on
+    # it (owner decision 2026-12-01); the scoring scope is a 0.5 item.
+    assert scored.overall.evaluated is True and scored.passed is False
+    assert scored.overall.recall is not None and scored.overall.precision is not None
+    # Which verified gold entries have exactly that series in the recorded samples (complete SeriesIdentity).
+    live = {(p.series.source_id, p.series.table_key, p.series.indicator, p.series.indicator_code,
+             tuple(sorted(p.series.fixed_dimensions.items()))) for p in pilot["profiles"]}
 
     def recorded_series(series):
-        if series.source_id == "intl-oecd":
-            unit = {"USD": "USD_EXC", "LCU": "XDC"}[series.fixed_dimensions["currency"]]
-            return ("intl-oecd", "B1GQ", "df_table1_expenditure", None, unit) in live
-        if series.source_id == "eu-eurostat":
-            return (series.source_id, series.indicator_code, series.table_key, series.fixed_dimensions["unit"], None) in live
-        return any(item[:2] == (series.source_id, series.indicator_code) for item in live)
+        return (series.source_id, series.table_key, series.indicator, series.indicator_code,
+                tuple(sorted(series.fixed_dimensions.items()))) in live
 
-    recorded = sorted(f"{g.demand_id}/{entry.id}" for g in gold for entry in g.entries if recorded_series(entry.series))
-    # Entries on series that are not recorded have none: WDI growth/per-capita/PPP/constant LCU, Eurostat gov_10a_main
-    # (central government, interest) and IMF GGXONLB_NGDP (primary balance); all are negative examples.
-    assert recorded == [
-        "greece-deficit-revision-chain/debt-ratio", "greece-deficit-revision-chain/eurostat-debt_eur",
-        "greece-deficit-revision-chain/eurostat-deficit_eur", "greece-deficit-revision-chain/eurostat-deficit_pct_gdp",
-        "greece-deficit-revision-chain/imf-balance", "greece-deficit-revision-chain/imf-forecast",
-        "three-gdp-reconciliation/oecd-gdp_lcu", "three-gdp-reconciliation/oecd-gdp_usd",
-        "three-gdp-reconciliation/wdi-gdp_lcu", "three-gdp-reconciliation/wdi-gdp_usd",
-        "three-gdp-reconciliation/weo-forecast", "three-gdp-reconciliation/weo-gdp_lcu",
-        "three-gdp-reconciliation/weo-gdp_usd", "three-gdp-reconciliation/wrong-currency"]
+    verified = [(g.demand_id, entry) for g in gold for entry in g.entries if entry.status == "verified"]
+    recorded = sorted(f"{name}/{entry.id}" for name, entry in verified if recorded_series(entry.series))
+    # Every verified identity is in the recorded samples except OECD's European rows: the OECD sample holds JPN and USA
+    # only, R2 generation 92 holds all five countries.
+    assert {f"{name}/{entry.id}" for name, entry in verified} - set(recorded) == {
+        f"three-gdp-reconciliation/oecd-{key}-{area}" for key in ("gdp_usd", "gdp_lcu") for area in ("deu", "fra", "gbr")}
     evidence = _evidence_dir()
     evidence.mkdir(parents=True, exist_ok=True)
     (evidence / "wisteria-m1.json").write_text(json.dumps({
