@@ -39,8 +39,10 @@ from datumoj.rikolto.core.models import GenerationToken
 MAX_K = 50
 # Version of the matching algorithm. It is part of the matching configuration (see _matching_config), so a stored
 # result made by another version is never reused: raise it whenever scoring, keywords or candidate rules change.
-# 1: implicit (keyword overlap without generic words or units); 2: generic-word list, unit ranking (WISTERIA-814).
-MATCH_ALGORITHM = 2
+# 1: implicit (keyword overlap without generic words or units); 2: generic-word list, unit ranking (WISTERIA-814);
+# 3: keyword-only deterministic hits are ranked by confidence (then preferred source, then series identity) before any
+# evidence is read and only the first MAX_K per indicator become records; the cut count goes into the reason (WISTERIA-907).
+MATCH_ALGORITHM = 3
 # Confidence added/removed when the demand unit and the profile unit are listed in units.py and agree/differ.
 UNIT_BONUS = 0.05
 # Codes are whole ASCII tokens containing digits or structured separators.
@@ -127,6 +129,11 @@ def _unit_adjustment(indicator, profile):
     if _profile_unit(profile).casefold() == wanted:
         return UNIT_BONUS, f"unit same +{UNIT_BONUS}"
     return -UNIT_BONUS, f"unit different -{UNIT_BONUS}"
+
+
+def _confidence(base, preferred, unit_delta):
+    """Final confidence of a candidate from its base score; the cut ranks by this same number."""
+    return round(max(0.0, min(1.0, base + (0.02 if preferred else 0.0) + unit_delta)), 6)
 
 
 def _compatibility(indicator, profile, official):
@@ -321,26 +328,53 @@ def match_demand(
     if vector_model is not None:
         vectors = _vectors(store.path.parent.parent, generation, embedder, texts + queries)
     records, missing, evidence_cache = [], {}, {}
-    for index, indicator in enumerate(demand.indicators):
-        codes = _codes(queries[index])
-        words = _keywords(queries[index])
-        vector_scores = {}
-        if vectors is not None:
-            query = vectors[len(candidates) + index]
-            vector_scores = _recall_scores(candidates, vectors[:len(candidates)], query, k)
-        for n, profile in enumerate(candidates):
-            key = series_key(profile.series)
+    indicator_codes = [_codes(q) for q in queries]
+    indicator_words = [_keywords(q) for q in queries]
+    vector_scores = [{} for _ in demand.indicators]
+    if vectors is not None:
+        for index in range(len(demand.indicators)):
+            vector_scores[index] = _recall_scores(candidates, vectors[:len(candidates)],
+                                                  vectors[len(candidates) + index], k)
+    # Pass 1 reads no evidence: per indicator the profiles that could become a record, with what decides their rank.
+    # Each profile's keywords are cut once here (not once per indicator).
+    hits = [[] for _ in demand.indicators]
+    for n, profile in enumerate(candidates):
+        key = series_key(profile.series)
+        profile_words = _keywords(texts[n])
+        profile_codes = {c.code for c in profile.concept_ids}
+        for index, indicator in enumerate(demand.indicators):
+            codes = indicator_codes[index]
             indicator_code = bool(profile.series.indicator_code and profile.series.indicator_code in codes)
-            concept = bool({c.code for c in profile.concept_ids} & codes)
+            concept = bool(profile_codes & codes)
             if "concept_ids" in profile.model_generated_fields:
                 concept = False
             official = indicator_code or concept
-            overlap = words & _keywords(texts[n])
-            lexical = bool(overlap)
+            overlap = len(indicator_words[index] & profile_words)
             prior = history.get((indicator.key, key), "pending")
-            det_hit = deterministic and (official or concept or lexical)
-            if not det_hit and n not in vector_scores and not (deterministic and prior != "pending"):
+            det_hit = deterministic and (official or concept or overlap > 0)
+            if not det_hit and n not in vector_scores[index] and not (deterministic and prior != "pending"):
                 continue
+            hits[index].append((n, key, indicator_code, concept, official, overlap, prior, det_hit))
+    for index, indicator in enumerate(demand.indicators):
+        # Only a keyword-only deterministic hit with no human decision and no vector recall can be cut: official code
+        # hits, concept code hits, decided series and vector candidates are always read and take no place of the cap.
+        def cuttable(hit, scores=vector_scores[index]):
+            return hit[7] and not hit[4] and hit[6] == "pending" and hit[0] not in scores
+
+        def rank(hit, indicator=indicator, words=indicator_words[index]):
+            profile = candidates[hit[0]]
+            preferred = profile.series.source_id in indicator.preferred_sources
+            score = _confidence(0.4 + 0.4 * hit[5] / len(words), preferred, _unit_adjustment(indicator, profile)[0])
+            return -score, not preferred, hit[0]  # candidates are sorted by series_key: the index is the identity order
+
+        ranked = sorted((h for h in hits[index] if cuttable(h)), key=rank)
+        cut = {h[0] for h in ranked[MAX_K:]}
+        note = (f"deterministic keyword hits cut to top {MAX_K} before reading evidence: {len(cut)} of {len(ranked)} not read"
+                if cut else None)
+        for n, key, indicator_code, concept, official, overlap, prior, det_hit in hits[index]:
+            if n in cut:
+                continue
+            profile = candidates[n]
             if key not in evidence_cache:
                 evidence_cache[key] = reader.for_profile(profile)
             evidence = evidence_cache[key]
@@ -358,15 +392,17 @@ def match_demand(
             reasons = []
             if det_hit:
                 tier = "deterministic"
-                confidence = (0.95 if indicator_code else 0.85 if concept else 0.4 + 0.4 * len(overlap) / len(words))
+                confidence = (0.95 if indicator_code else 0.85 if concept
+                              else 0.4 + 0.4 * overlap / len(indicator_words[index]))
                 reasons.append("official code exact" if indicator_code else "concept code exact" if concept else "keyword overlap")
             else:
-                tier = "vector" if n in vector_scores else "deterministic"
-                confidence = 0.8 * vector_scores[n] if n in vector_scores else 0.0
-                reasons.append("local vector recall" if n in vector_scores else "carried human decision")
+                tier = "vector" if n in vector_scores[index] else "deterministic"
+                confidence = 0.8 * vector_scores[index][n] if n in vector_scores[index] else 0.0
+                reasons.append("local vector recall" if n in vector_scores[index] else "carried human decision")
             # A carried decision (no recall score) keeps confidence 0; only real matches are ranked by unit.
-            unit_delta, unit_reason = _unit_adjustment(indicator, profile) if det_hit or n in vector_scores else (0.0, None)
-            confidence = round(max(0.0, min(1.0, confidence + (0.02 if preferred else 0.0) + unit_delta)), 6)
+            unit_delta, unit_reason = (_unit_adjustment(indicator, profile)
+                                       if det_hit or n in vector_scores[index] else (0.0, None))
+            confidence = _confidence(confidence, preferred, unit_delta)
             if official:
                 reasons.append("official code defines methodology and survey")
             if negatives:
@@ -377,6 +413,8 @@ def match_demand(
                 reasons.append(unit_reason)
             if prior != "pending":
                 reasons.append("human decision carried within demand version")
+            if note:
+                reasons.append(note)
             auto_bind = bool(det_hit and official and not negatives and prior != "rejected"
                              and all(v == "same" for v in compatibility.model_dump().values()))
             records.append(MatchRecord(
