@@ -80,6 +80,7 @@ jobs:
           R2_ORPHAN_RAW_CLEANUP: ${{ vars['R2_ORPHAN_RAW_CLEANUP'] }}
           ENABLE: ${{ inputs.enable }}
           RUN_NOW: ${{ inputs.run_now }}
+          R2_DB_RETENTION: ${{ vars['R2_DB_RETENTION'] }}
         shell: bash
         run: |
           set -euo pipefail
