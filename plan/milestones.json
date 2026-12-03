@@ -253,9 +253,9 @@
       "title": "检查点 m1：试点需求端到端（不用模型）",
       "status": "done",
       "date": "2026-12-03",
-      "tag": null,
+      "tag": "v0.4.0-wisteria-m1",
       "pr": 216,
-      "summary": "2026-11-27 按“通过（限链路）”记录：#002、V07 在 R2 第 86 代上从注入到闸门走通，V07 历史发布值与 IMF 存档一致。随 #216 进 main。",
+      "summary": "2026-11-27 按“通过（限链路）”记录：#002、V07 在 R2 第 86 代上从注入到闸门走通，V07 历史发布值与 IMF 存档一致。随 #216 进 main；tag 补打在验收记录提交 e666799 上。",
       "acceptance": "docs/acceptance/v0.4.0-wisteria-m1.md"
     },
     {
@@ -264,9 +264,9 @@
       "title": "检查点 m2：模型档位、增量重匹配、提醒、缺口报告",
       "status": "done",
       "date": "2026-12-03",
-      "tag": null,
+      "tag": "v0.4.0-wisteria-m2",
       "pr": 216,
-      "summary": "2026-12-01 记录：离线全项通过；真实运行限确定性匹配的链路。随 #216 进 main。",
+      "summary": "2026-12-01 记录：离线全项通过；真实运行限确定性匹配的链路。随 #216 进 main；tag 补打在验收记录提交 b9b6aff 上。",
       "acceptance": "docs/acceptance/v0.4.0-wisteria-m2.md"
     },
     {
@@ -275,9 +275,9 @@
       "title": "检查点 m3：4 个试点需求全量端到端",
       "status": "done",
       "date": "2026-12-03",
-      "tag": null,
+      "tag": "v0.4.0-wisteria-m3",
       "pr": 216,
-      "summary": "R2 第 97 代真实运行：4 个需求都被接受，#002、V07 按 gold 确认后运行，闸门按真实许可整包拒绝；#003、#004 数据面未达目的。评测只报告不卡门槛。",
+      "summary": "R2 第 97 代真实运行：4 个需求都被接受，#002、V07 按 gold 确认后运行，闸门按真实许可整包拒绝；#003、#004 数据面未达目的。评测只报告不卡门槛；tag 补打在验收记录提交 22a6d38 上。",
       "acceptance": "docs/acceptance/v0.4.0-wisteria-m3.md"
     },
     {
