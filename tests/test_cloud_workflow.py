@@ -47,7 +47,7 @@ def test_triggers_concurrency_permissions_and_timeout(workflow_path):
 
 
 def test_secrets_are_only_env_references_and_no_public_storage_vars(workflow_path):
-    secrets = SECRETS if workflow_path.stem == "cloud-run" else SECRETS - {"ESTAT_APP_ID"}
+    secrets = SECRETS | {"COMTRADE_API_KEY"} if workflow_path.stem == "cloud-run" else SECRETS - {"ESTAT_APP_ID"}
     workflow = load(workflow_path)
     references = []
 
@@ -178,6 +178,77 @@ def test_source_issue_step_preserves_unpublished_failure_and_writes_safe_summary
     assert not (tmp_path / "gh-called").exists()
 
 
+def _run_enable(tmp_path, enable, run_now=None):
+    steps = load(WORKFLOWS / "cloud-run.yml")["jobs"]["run"]["steps"]
+    step = next(s for s in steps if s.get("name") == "Run due sources and publish")
+    uv = tmp_path / "uv"
+    uv.write_text(f"#!{sys.executable}\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n")
+    uv.chmod(0o755)
+    env = {**os.environ, "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
+           "RUNNER_TEMP": str(tmp_path), **({} if enable is None else {"ENABLE": enable}),
+           **({} if run_now is None else {"RUN_NOW": run_now})}
+    return subprocess.run(["bash", "--noprofile", "--norc", "-c", step["run"]], cwd=tmp_path,
+                          env=env, capture_output=True, text=True, check=False)
+
+
+BASE = ["run", "--frozen", "rikolto", "cloud", "run", "--max-embed", "1000", "--max-minutes", "40",
+        "--reserve-minutes", "25"]
+
+
+@pytest.mark.parametrize("enable,extra", [
+    (None, []), ("", []),
+    ("intl-imf-weo,intl-oecd,intl-wdi",
+     ["--enable", "intl-imf-weo", "--enable", "intl-oecd", "--enable", "intl-wdi"]),
+])
+def test_run_enable_input_becomes_enable_options(tmp_path, enable, extra):
+    response = _run_enable(tmp_path, enable)
+    assert response.returncode == 0 and response.stderr == ""
+    assert json.loads(response.stdout) == [*BASE, *extra]
+
+
+@pytest.mark.parametrize("enable", ["intl oecd", "intl-oecd;touch injected", "$(touch injected)", "a,b c", "a,,b"])
+def test_run_enable_input_rejects_unsafe_characters(tmp_path, enable):
+    response = _run_enable(tmp_path, enable)
+    assert response.returncode != 0 and response.stdout == ""
+    assert not (tmp_path / "injected").exists()
+
+
+@pytest.mark.parametrize("enable,run_now,extra", [
+    ("", "intl-wdi,intl-imf-weo", ["--run-now", "intl-wdi", "--run-now", "intl-imf-weo"]),
+    ("intl-oecd", "intl-wdi", ["--enable", "intl-oecd", "--run-now", "intl-wdi"]),
+])
+def test_run_now_input_becomes_run_now_options(tmp_path, enable, run_now, extra):
+    response = _run_enable(tmp_path, enable, run_now)
+    assert response.returncode == 0 and response.stderr == ""
+    assert json.loads(response.stdout) == [*BASE, *extra]
+
+
+@pytest.mark.parametrize("run_now", ["intl wdi", "intl-wdi;touch injected", "$(touch injected)", "a,,b"])
+def test_run_now_input_rejects_unsafe_characters(tmp_path, run_now):
+    response = _run_enable(tmp_path, "", run_now)
+    assert response.returncode != 0 and response.stdout == ""
+    assert not (tmp_path / "injected").exists()
+
+
+def test_comtrade_key_comes_only_from_the_secret_on_the_writer_step():
+    steps = load(WORKFLOWS / "cloud-run.yml")["jobs"]["run"]["steps"]
+    step = next(s for s in steps if s.get("name") == "Run due sources and publish")
+    assert step["env"]["COMTRADE_API_KEY"] == "${{ secrets.COMTRADE_API_KEY }}"
+    # The script never touches the value: the crawler reads the environment variable itself.
+    assert "COMTRADE" not in step["run"]
+    assert not any("COMTRADE" in str(s) for s in steps if s is not step)
+
+
+def test_run_enable_is_an_env_input_and_schedule_has_no_inputs():
+    workflow = load(WORKFLOWS / "cloud-run.yml")
+    inputs = workflow["on"]["workflow_dispatch"]["inputs"]
+    assert set(inputs) == {"enable", "run_now"}
+    assert all(inputs[name]["type"] == "string" and inputs[name]["default"] == "" for name in inputs)
+    step = next(s for s in workflow["jobs"]["run"]["steps"] if s.get("name") == "Run due sources and publish")
+    assert step["env"]["ENABLE"] == "${{ inputs.enable }}" and step["env"]["RUN_NOW"] == "${{ inputs.run_now }}"
+    assert "${{" not in step["run"]
+
+
 def test_cleanup_workflow_is_manual_dry_run_and_reuses_writer_protection():
     workflow = load(WORKFLOWS / "cloud-cleanup.yml")
     embed = load(WORKFLOWS / "cloud-embed.yml")
@@ -276,4 +347,118 @@ def test_qa_question_path_is_passed_literally_via_environment(tmp_path):
     assert response.returncode == 0 and response.stderr == ""
     assert json.loads(response.stdout) == ["run", "--frozen", "python", "scripts/cloud_qa.py",
                                            str(tmp_path / "cloud-qa-data"), path, str(tmp_path / "cloud-qa-answers")]
+    assert not (tmp_path / "injected").exists()
+
+
+def _eltiro_step():
+    return next(s for s in load(WORKFLOWS / "eltiro-run.yml")["jobs"]["run"]["steps"]
+                if s.get("name", "").startswith("Run Eltiro"))
+
+
+def _run_eltiro(tmp_path, demands, bindings=None, mode=None):
+    uv = tmp_path / "uv"
+    uv.write_text(f"#!{sys.executable}\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n")
+    uv.chmod(0o755)
+    env = {**{k: v for k, v in os.environ.items() if k != "MODE"},
+           "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"], "RUNNER_TEMP": str(tmp_path),
+           "DEMANDS": demands, **({} if bindings is None else {"BINDINGS": bindings}),
+           **({} if mode is None else {"MODE": mode})}
+    return subprocess.run(["bash", "--noprofile", "--norc", "-c", _eltiro_step()["run"]], cwd=tmp_path,
+                          env=env, capture_output=True, text=True, check=False)
+
+
+ELTIRO = ["run", "--frozen", "python", "scripts/eltiro_cloud.py"]
+
+
+def test_eltiro_run_is_manual_read_only_and_shares_the_cloud_concurrency_group():
+    workflow = load(WORKFLOWS / "eltiro-run.yml")
+    assert set(workflow["on"]) == {"workflow_dispatch"} and "schedule" not in workflow["on"]
+    inputs = workflow["on"]["workflow_dispatch"]["inputs"]
+    assert set(inputs) == {"demands", "bindings", "mode"}
+    assert inputs["demands"]["default"] == "three-gdp-reconciliation" and inputs["demands"]["type"] == "string"
+    assert inputs["bindings"]["default"] == "" and inputs["bindings"]["type"] == "string"
+    assert inputs["mode"]["default"] == "run" and inputs["mode"]["type"] == "choice"
+    assert inputs["mode"]["options"] == ["run", "refresh"]
+    assert workflow["concurrency"] == load(WORKFLOWS / "cloud-run.yml")["concurrency"]
+    assert workflow["permissions"] == {"contents": "read"}
+    job = workflow["jobs"]["run"]
+    assert set(workflow["jobs"]) == {"run"} and job["if"] == "github.repository == 'gorou5/datumoj'"
+    assert job["timeout-minutes"] == 330 and "permissions" not in job and "env" not in job
+    text = (WORKFLOWS / "eltiro-run.yml").read_text()
+    assert "pull_request" not in text and "ollama" not in text.lower()
+
+
+def test_eltiro_run_secrets_are_read_r2_env_only_on_the_script_step():
+    steps = load(WORKFLOWS / "eltiro-run.yml")["jobs"]["run"]["steps"]
+    command = next(s for s in steps if s.get("name", "").startswith("Run Eltiro"))
+    for key in SECRETS - {"ESTAT_APP_ID"}:
+        assert command["env"][key] == "${{ secrets." + key + " }}"
+    assert not any("secrets." in str(s) for s in steps if s is not command)
+    assert "ESTAT_APP_ID" not in str(steps) and "vars." not in str(steps)
+    assert command["env"]["DATUMOJ_RAW_BACKEND"] == "s3" and command["env"]["DATUMOJ_VECTORS"] == "off"
+    assert command["env"]["DEMANDS"] == "${{ inputs.demands }}" and command["env"]["BINDINGS"] == "${{ inputs.bindings }}"
+    assert command["env"]["MODE"] == "${{ inputs.mode }}"
+    assert command["shell"] == "bash" and "set -euo pipefail" in command["run"] and "${{" not in command["run"]
+    assert "scripts/eltiro_cloud.py" in command["run"] and "uv run --frozen" in command["run"]
+    for step in steps:
+        if "uses" in step:
+            assert re.fullmatch(r"[\w-]+/[\w-]+@[a-f0-9]{40}", step["uses"])
+    assert steps[:3] == load(WORKFLOWS / "cloud-qa.yml")["jobs"]["run"]["steps"][:3]
+
+
+def test_eltiro_run_uploads_only_the_output_directory_for_seven_days():
+    upload = load(WORKFLOWS / "eltiro-run.yml")["jobs"]["run"]["steps"][-1]
+    assert upload["uses"] == "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"
+    assert upload["with"]["path"] == "${{ runner.temp }}/eltiro-output"
+    assert upload["with"]["retention-days"] == 7 and upload["with"]["if-no-files-found"] == "error"
+    assert "eltiro-data" not in str(upload)
+
+
+@pytest.mark.parametrize("demands,bindings,extra", [
+    ("three-gdp-reconciliation", None, []),
+    ("three-gdp-reconciliation", "", []),
+    ("a1,b-2", "sample-list.v1.yaml", ["--bindings=eval/eltiro/bindings/sample-list.v1.yaml"]),
+])
+def test_eltiro_run_inputs_become_literal_arguments(tmp_path, demands, bindings, extra):
+    response = _run_eltiro(tmp_path, demands, bindings)
+    assert response.returncode == 0 and response.stderr == ""
+    assert json.loads(response.stdout) == [*ELTIRO, str(tmp_path / "eltiro-data"), str(tmp_path / "eltiro-output"),
+                                           f"--demands={demands}", *extra]
+
+
+@pytest.mark.parametrize("mode,extra", [("run", []), ("refresh", ["--mode=refresh"])])
+def test_eltiro_run_mode_input_accepts_run_and_refresh(tmp_path, mode, extra):
+    response = _run_eltiro(tmp_path, "a1", "list.yaml", mode)
+    assert response.returncode == 0 and response.stderr == ""
+    assert json.loads(response.stdout) == [*ELTIRO, str(tmp_path / "eltiro-data"), str(tmp_path / "eltiro-output"),
+                                           "--demands=a1", "--bindings=eval/eltiro/bindings/list.yaml", *extra]
+
+
+@pytest.mark.parametrize("mode", [
+    "", "Run", "REFRESH", "refresh ", " run", "run\n", "run,refresh", "other", "*", "r*", "--mode=refresh",
+    "refresh;touch injected", "$(touch injected)", "refresh`touch injected`",
+])
+def test_eltiro_run_rejects_any_other_mode(tmp_path, mode):
+    response = _run_eltiro(tmp_path, "three-gdp-reconciliation", mode=mode)
+    assert response.returncode != 0 and response.stdout == ""
+    assert not (tmp_path / "injected").exists()
+
+
+@pytest.mark.parametrize("demands", [
+    "", "a b", "a;touch injected", "$(touch injected)", "a$b", "../x", "a/b", "-x", "a,,b", ",a", "a,", "A",
+    "a\nb", "a`touch injected`", "a,b c",
+])
+def test_eltiro_run_rejects_unsafe_demand_inputs(tmp_path, demands):
+    response = _run_eltiro(tmp_path, demands)
+    assert response.returncode != 0 and response.stdout == ""
+    assert not (tmp_path / "injected").exists()
+
+
+@pytest.mark.parametrize("bindings", [
+    "a b.yaml", "a;b.yaml", "$x.yaml", "../x.yaml", "a/b.yaml", "..yaml", "a..b.yaml", ".hidden.yaml", "list.yml",
+    "list.txt", "list", "list.yaml\n", "$(touch injected).yaml", "-x.yaml", "ü.yaml",
+])
+def test_eltiro_run_rejects_unsafe_bindings_inputs(tmp_path, bindings):
+    response = _run_eltiro(tmp_path, "three-gdp-reconciliation", bindings)
+    assert response.returncode != 0 and response.stdout == ""
     assert not (tmp_path / "injected").exists()

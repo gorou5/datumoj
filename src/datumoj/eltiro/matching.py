@@ -17,7 +17,7 @@ from pathlib import Path
 from pydantic import TypeAdapter
 
 from datumoj.eltiro.concept_notes import list_concept_notes
-from datumoj.eltiro.contracts import ProfileStore
+from datumoj.eltiro.contracts import BATCH_QUERY_TIMEOUT_S, ProfileStore
 from datumoj.eltiro.match_store import MatchResult, SQLiteMatchStore, series_key
 from datumoj.eltiro.model_match import _context, _model_config, _run_inputs, judge_candidates
 from datumoj.eltiro.models import (
@@ -32,10 +32,19 @@ from datumoj.eltiro.models import (
     content_hash,
     series_dimensions,
 )
+from datumoj.eltiro.units import UNIT_CODES, canonical_unit
 from datumoj.rikolto.core.contracts import CatalogStore, ChunkStore, Embedder, ObservationStore
 from datumoj.rikolto.core.models import GenerationToken
 
 MAX_K = 50
+# Version of the matching algorithm. It is part of the matching configuration (see _matching_config), so a stored
+# result made by another version is never reused: raise it whenever scoring, keywords or candidate rules change.
+# 1: implicit (keyword overlap without generic words or units); 2: generic-word list, unit ranking (WISTERIA-814);
+# 3: keyword-only deterministic hits are ranked by confidence (then preferred source, then series identity) before any
+# evidence is read and only the first MAX_K per indicator become records; the cut count goes into the reason (WISTERIA-907).
+MATCH_ALGORITHM = 3
+# Confidence added/removed when the demand unit and the profile unit are listed in units.py and agree/differ.
+UNIT_BONUS = 0.05
 # Codes are whole ASCII tokens containing digits or structured separators.
 _CODE = re.compile(r"(?<![\w./:-])[A-Za-z0-9]+(?:[._:/-][A-Za-z0-9]+)*(?!\w|[._:/-][A-Za-z0-9])")
 
@@ -49,12 +58,38 @@ def _normal(text: str) -> str:
     return unicodedata.normalize("NFKC", text).casefold().strip()
 
 
+# Fixed list of words that carry no concept on their own. It is part of the algorithm (MATCH_ALGORITHM), the same for every
+# generation and every set of profiles: it is never derived from document frequencies. A generic word is neither a keyword
+# hit nor part of the confidence numerator or denominator.
+_FUNCTION_WORDS = frozenset({
+    "a", "an", "and", "or", "of", "the", "in", "on", "at", "to", "for", "by", "with", "from", "per", "as", "is", "are",
+    "be", "not", "than", "that", "this", "its", "it",
+})
+# Words that statistical series names use for many unrelated concepts: V07's "Government consolidated gross debt" and
+# "Net lending (+)/net borrowing (-), general government" made IMF/OECD/WDI GDP series candidates of the Eurostat debt
+# and deficit indicators (WISTERIA-903 findings); the qualifier is not the concept.
+_STAT_GENERIC = frozenset({"total", "general", "government", "gross", "net", "rate", "rates", "data", "other", "all", "index"})
+_GENERIC_WORDS = _FUNCTION_WORDS | _STAT_GENERIC
+# Terms made of generic words that still name a concept: "general government" is the SNA sector, and IMF's pre-2010
+# deficit series is called just "General government balance" (V07's GGB_NGDP shares no other word with V07's examples).
+_GENERIC_TERMS = frozenset({"general government"})
+# CJK bigrams of the same kind, listed only where a test shows the noise: the three bigrams of "\u4e00\u822c\u653f\u5e9c" (general
+# government, in V07's concept texts).
+_GENERIC_CJK = frozenset({"\u4e00\u822c", "\u822c\u653f", "\u653f\u5e9c"})
+
+
 def _keywords(text: str) -> set[str]:
     # Latin words and CJK bigrams permit partial Japanese/Chinese phrase recall.
-    words = set(re.findall(r"[^\W_]+", _normal(text)))
-    for run in re.findall(r"[\u3040-\u30ff\u3400-\u9fff]+", _normal(text)):
+    normal = _normal(text)
+    words = set(re.findall(r"[^\W_]+", normal))
+    for run in re.findall(r"[\u3040-\u30ff\u3400-\u9fff]+", normal):
         words.update(run[i:i + 2] for i in range(len(run) - 1))
-    return words
+    # Generic words never match alone, but a listed term made of them is one keyword.
+    flat = re.sub(r"\s+", " ", normal)
+    terms = {t for t in _GENERIC_TERMS if re.search(rf"(?<!\w){t}(?!\w)", flat)}
+    # Single ASCII letters are fragments ("U.S." -> u, s; "country's" -> s), not words.
+    kept = {w for w in words - _GENERIC_WORDS - _GENERIC_CJK if not (len(w) == 1 and w.isascii() and w.isalpha())}
+    return kept | terms
 
 
 def _profile_text(profile: SeriesProfile) -> str:
@@ -62,10 +97,49 @@ def _profile_text(profile: SeriesProfile) -> str:
                      for _, text in sorted(values.items()))
 
 
+def _profile_unit(profile):
+    """The profile's unit as a comparable code (units.py table; an unlisted unit stays its own text)."""
+    return canonical_unit(profile.series.source_id, profile.unit, scale_confirmed=profile.scale.multiplier is not None)
+
+
+_UNIT_CODES = frozenset(c.casefold() for c in UNIT_CODES.values())
+
+
+def _listed_unit(profile):
+    """True only when canonical_unit found the profile's unit in the table (it returns an unlisted unit unchanged)."""
+    source, unit = profile.series.source_id, profile.unit
+    if (source, unit) in UNIT_CODES:
+        return True
+    # With a confirmed scale canonical_unit drops the OECD "x10^n" suffix first; then the remaining text must be listed.
+    return (profile.scale.multiplier is not None and canonical_unit(source, unit, scale_confirmed=True) != unit
+            and (source, unit.partition(" ×10^")[0]) in UNIT_CODES)
+
+
+def _unit_adjustment(indicator, profile):
+    """(+/- confidence, reason) from the explicit unit table only; an unlisted unit is never inferred from its wording.
+
+    Both sides must be known: the profile's unit is listed in UNIT_CODES for its source and the demand's unit is one
+    of the table's codes (USD, XDC, PERCENT). Demand units written otherwise (EUR, percent_of_gdp) are left alone.
+    """
+    if indicator.unit is None or profile.unit is None:
+        return 0.0, None
+    wanted = indicator.unit.strip().casefold()
+    if wanted not in _UNIT_CODES or not _listed_unit(profile):
+        return 0.0, None
+    if _profile_unit(profile).casefold() == wanted:
+        return UNIT_BONUS, f"unit same +{UNIT_BONUS}"
+    return -UNIT_BONUS, f"unit different -{UNIT_BONUS}"
+
+
+def _confidence(base, preferred, unit_delta):
+    """Final confidence of a candidate from its base score; the cut ranks by this same number."""
+    return round(max(0.0, min(1.0, base + (0.02 if preferred else 0.0) + unit_delta)), 6)
+
+
 def _compatibility(indicator, profile, official):
     unit = "unknown"
     if indicator.unit is not None and profile.unit is not None:
-        unit = "same" if indicator.unit.strip().casefold() == profile.unit.strip().casefold() else "different"
+        unit = "same" if indicator.unit.strip().casefold() == _profile_unit(profile).strip().casefold() else "different"
     return Compatibility(unit=unit, methodology="same" if official else "unknown",
                          survey="same" if official else "unknown")
 
@@ -91,7 +165,8 @@ class _EvidenceReader:
                     where = " AND ".join(f"{k} = '{v.replace(chr(39), chr(39) * 2)}'"
                                          for k, v in zip(("source_id", "table_key"), key))
                     result = self.observations.query_readonly(
-                        f"SELECT * FROM observations WHERE {where}", max_rows=max(1, summary.rows))
+                        f"SELECT * FROM observations WHERE {where}", max_rows=max(1, summary.rows),
+                        timeout_s=BATCH_QUERY_TIMEOUT_S)
                     if (result.generation_token is not None
                             and GenerationToken.parse(result.generation_token).generation != self.generation):
                         raise ValueError("evidence generation mismatch")
@@ -198,7 +273,8 @@ def _matching_config(demand, consumer, deterministic, vector, embedder, k):
             raise ValueError("invalid embedding model identity")
         model = [embedder.model, embedder.dim]
     return content_hash({"demand": demand.model_dump(mode="json"), "consumer": consumer.model_dump(mode="json"),
-                         "deterministic": deterministic, "vector": vector, "model": model, "k": k}), model
+                         "deterministic": deterministic, "vector": vector, "model": model, "k": k,
+                         "algorithm": MATCH_ALGORITHM}), model
 
 
 def match_demand(
@@ -252,26 +328,53 @@ def match_demand(
     if vector_model is not None:
         vectors = _vectors(store.path.parent.parent, generation, embedder, texts + queries)
     records, missing, evidence_cache = [], {}, {}
-    for index, indicator in enumerate(demand.indicators):
-        codes = _codes(queries[index])
-        words = _keywords(queries[index])
-        vector_scores = {}
-        if vectors is not None:
-            query = vectors[len(candidates) + index]
-            vector_scores = _recall_scores(candidates, vectors[:len(candidates)], query, k)
-        for n, profile in enumerate(candidates):
-            key = series_key(profile.series)
+    indicator_codes = [_codes(q) for q in queries]
+    indicator_words = [_keywords(q) for q in queries]
+    vector_scores = [{} for _ in demand.indicators]
+    if vectors is not None:
+        for index in range(len(demand.indicators)):
+            vector_scores[index] = _recall_scores(candidates, vectors[:len(candidates)],
+                                                  vectors[len(candidates) + index], k)
+    # Pass 1 reads no evidence: per indicator the profiles that could become a record, with what decides their rank.
+    # Each profile's keywords are cut once here (not once per indicator).
+    hits = [[] for _ in demand.indicators]
+    for n, profile in enumerate(candidates):
+        key = series_key(profile.series)
+        profile_words = _keywords(texts[n])
+        profile_codes = {c.code for c in profile.concept_ids}
+        for index, indicator in enumerate(demand.indicators):
+            codes = indicator_codes[index]
             indicator_code = bool(profile.series.indicator_code and profile.series.indicator_code in codes)
-            concept = bool({c.code for c in profile.concept_ids} & codes)
+            concept = bool(profile_codes & codes)
             if "concept_ids" in profile.model_generated_fields:
                 concept = False
             official = indicator_code or concept
-            overlap = words & _keywords(texts[n])
-            lexical = bool(overlap)
+            overlap = len(indicator_words[index] & profile_words)
             prior = history.get((indicator.key, key), "pending")
-            det_hit = deterministic and (official or concept or lexical)
-            if not det_hit and n not in vector_scores and not (deterministic and prior != "pending"):
+            det_hit = deterministic and (official or concept or overlap > 0)
+            if not det_hit and n not in vector_scores[index] and not (deterministic and prior != "pending"):
                 continue
+            hits[index].append((n, key, indicator_code, concept, official, overlap, prior, det_hit))
+    for index, indicator in enumerate(demand.indicators):
+        # Only a keyword-only deterministic hit with no human decision and no vector recall can be cut: official code
+        # hits, concept code hits, decided series and vector candidates are always read and take no place of the cap.
+        def cuttable(hit, scores=vector_scores[index]):
+            return hit[7] and not hit[4] and hit[6] == "pending" and hit[0] not in scores
+
+        def rank(hit, indicator=indicator, words=indicator_words[index]):
+            profile = candidates[hit[0]]
+            preferred = profile.series.source_id in indicator.preferred_sources
+            score = _confidence(0.4 + 0.4 * hit[5] / len(words), preferred, _unit_adjustment(indicator, profile)[0])
+            return -score, not preferred, hit[0]  # candidates are sorted by series_key: the index is the identity order
+
+        ranked = sorted((h for h in hits[index] if cuttable(h)), key=rank)
+        cut = {h[0] for h in ranked[MAX_K:]}
+        note = (f"deterministic keyword hits cut to top {MAX_K} before reading evidence: {len(cut)} of {len(ranked)} not read"
+                if cut else None)
+        for n, key, indicator_code, concept, official, overlap, prior, det_hit in hits[index]:
+            if n in cut:
+                continue
+            profile = candidates[n]
             if key not in evidence_cache:
                 evidence_cache[key] = reader.for_profile(profile)
             evidence = evidence_cache[key]
@@ -289,21 +392,29 @@ def match_demand(
             reasons = []
             if det_hit:
                 tier = "deterministic"
-                confidence = (0.95 if indicator_code else 0.85 if concept else 0.4 + 0.4 * len(overlap) / len(words))
+                confidence = (0.95 if indicator_code else 0.85 if concept
+                              else 0.4 + 0.4 * overlap / len(indicator_words[index]))
                 reasons.append("official code exact" if indicator_code else "concept code exact" if concept else "keyword overlap")
             else:
-                tier = "vector" if n in vector_scores else "deterministic"
-                confidence = 0.8 * vector_scores[n] if n in vector_scores else 0.0
-                reasons.append("local vector recall" if n in vector_scores else "carried human decision")
-            confidence = round(min(1.0, confidence + (0.02 if preferred else 0.0)), 6)
+                tier = "vector" if n in vector_scores[index] else "deterministic"
+                confidence = 0.8 * vector_scores[index][n] if n in vector_scores[index] else 0.0
+                reasons.append("local vector recall" if n in vector_scores[index] else "carried human decision")
+            # A carried decision (no recall score) keeps confidence 0; only real matches are ranked by unit.
+            unit_delta, unit_reason = (_unit_adjustment(indicator, profile)
+                                       if det_hit or n in vector_scores[index] else (0.0, None))
+            confidence = _confidence(confidence, preferred, unit_delta)
             if official:
                 reasons.append("official code defines methodology and survey")
             if negatives:
                 reasons.append("counterexample #" + ",#".join(map(str, negatives)))
             if preferred:
                 reasons.append("preferred source +0.02")
+            if unit_reason:
+                reasons.append(unit_reason)
             if prior != "pending":
                 reasons.append("human decision carried within demand version")
+            if note:
+                reasons.append(note)
             auto_bind = bool(det_hit and official and not negatives and prior != "rejected"
                              and all(v == "same" for v in compatibility.model_dump().values()))
             records.append(MatchRecord(

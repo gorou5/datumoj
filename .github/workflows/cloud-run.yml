@@ -2,6 +2,15 @@ name: Cloud run
 
 'on':
   workflow_dispatch:
+    inputs:
+      enable:
+        description: 'Comma-separated source ids to switch on before this round; empty changes nothing'
+        type: string
+        default: ''
+      run_now:
+        description: 'Comma-separated source ids to run first this round even if not due: enabled ones, or manual ones never switched off; empty changes nothing'
+        type: string
+        default: ''
   schedule:
     # 每 3 小时；避开整点。JMA 稳定用量摸清前不加密。
     - cron: '17 */3 * * *'
@@ -64,15 +73,35 @@ jobs:
           DATUMOJ_S3_BUCKET: ${{ secrets.DATUMOJ_S3_BUCKET }}
           DATUMOJ_S3_PREFIX: ${{ secrets.DATUMOJ_S3_PREFIX }}
           ESTAT_APP_ID: ${{ secrets.ESTAT_APP_ID }}
+          COMTRADE_API_KEY: ${{ secrets.COMTRADE_API_KEY }}
           DATUMOJ_RAW_BACKEND: s3
           R2_CLEANUP: ${{ vars['R2_CLEANUP'] }}
           R2_RAW_CLEANUP: ${{ vars['R2_RAW_CLEANUP'] }}
           R2_ORPHAN_RAW_CLEANUP: ${{ vars['R2_ORPHAN_RAW_CLEANUP'] }}
+          ENABLE: ${{ inputs.enable }}
+          RUN_NOW: ${{ inputs.run_now }}
           R2_DB_RETENTION: ${{ vars['R2_DB_RETENTION'] }}
         shell: bash
         run: |
           set -euo pipefail
-          uv run --frozen rikolto cloud run --max-embed 1000 --max-minutes 40 --reserve-minutes 25 | tee "$RUNNER_TEMP/cloud-result.json"
+          source_args=()
+          add_ids() {
+            local option=$1 value=$2 id ids
+            [[ -n "$value" ]] || return 0
+            if [[ ! "$value" =~ ^[A-Za-z0-9_,-]+$ ]]; then
+              exit 1
+            fi
+            IFS=, read -r -a ids <<< "$value"
+            for id in "${ids[@]}"; do
+              if [[ ! "$id" =~ ^[A-Za-z0-9_-]+$ ]]; then
+                exit 1
+              fi
+              source_args+=("$option" "$id")
+            done
+          }
+          add_ids --enable "${ENABLE:-}"
+          add_ids --run-now "${RUN_NOW:-}"
+          uv run --frozen rikolto cloud run --max-embed 1000 --max-minutes 40 --reserve-minutes 25 ${source_args[@]+"${source_args[@]}"} | tee "$RUNNER_TEMP/cloud-result.json"
       - name: Sync source health issues
         if: always()
         # Keep sync nonblocking. Failure is visible in its outcome and the
