@@ -4,9 +4,10 @@ import sqlite3
 
 import pytest
 
+from datumoj.eltiro import matching as matching_module
 from datumoj.eltiro.eval import GoldSet, Thresholds, score_matches
 from datumoj.eltiro.match_store import SQLiteMatchStore
-from datumoj.eltiro.matching import MAX_K, match_demand
+from datumoj.eltiro.matching import MAX_K, _keywords, match_demand
 from datumoj.eltiro.models import ConsumerConfig, SeriesProfile
 from datumoj.eltiro.testing.fakes import FakeProfileStore
 from datumoj.eltiro.testing.samples import make_demand, make_profile, make_series
@@ -263,6 +264,94 @@ def test_model_generated_concept_is_not_official_evidence(matching):
     assert result.records[0].compatibility.methodology == "unknown"
 
 
+def test_keywords_drop_generic_words_but_keep_the_fixed_phrase_of_two():
+    # The list is fixed code, the same for any set of profiles.
+    assert _keywords("Total gross debt of the general government, per year") == {"debt", "year", "general government"}
+    assert _keywords("General, government") == set()  # the pair needs one punctuation-free stretch
+    assert _keywords("Net lending (+)/net borrowing (-)") == {"lending", "borrowing"}
+    assert _keywords("U.S. dollars, country's") == {"dollars", "country"}  # single letters are fragments
+    # The three bigrams of 一般政府 are dropped, the others stay (the whole run is a keyword of its own, as before).
+    assert _keywords("一般政府の債務") == {"一般政府の債務", "府の", "の債", "債務"}
+
+
+def test_generic_words_alone_are_not_a_hit_and_do_not_count_in_the_confidence(matching):
+    profile = make_profile(names={"en": "Gross government debt"}, series=make_series(indicator="Debt", indicator_code=None))
+    matching.seed([profile])
+    assert matching(demand("General government net total data rate"), [profile]).records == []
+    # "debt" is the only non-generic word of the query, so the whole numerator and denominator is that one word.
+    with SQLiteMatchStore(matching.options["store"].path.parent / "other") as store:
+        record = matching(demand("Total gross debt of the government"), [profile], store=store).records[0]
+    assert record.confidence == 0.8 and record.reason == "keyword overlap"
+
+
+def test_two_adjacent_generic_words_are_one_term_not_two_hits(matching):
+    sector = make_profile(names={"en": "General government balance"}, series=make_series(indicator="B", indicator_code=None))
+    split = make_profile(names={"en": "General balance, government"},
+                         series=make_series(indicator="C", indicator_code=None, table_key="split"))
+    matching.seed([sector, split])
+    result = matching(demand("Net lending, general government"), [sector, split])
+    assert [r.series for r in result.records] == [sector.series]
+
+
+def test_unit_ranks_same_before_unknown_before_different_and_unlisted_units_are_not_inferred(matching):
+    same = make_profile(unit="current US$", series=make_series(table_key="same"))  # intl-wdi "current US$" -> USD
+    unknown = make_profile(unit="JPY", series=make_series(table_key="unknown"))  # not in units.py
+    different = make_profile(unit="current LCU（各国本币）", series=make_series(table_key="different"))  # -> XDC
+    profiles = [different, unknown, same]
+    matching.seed(profiles)
+    result = matching(demand("Nominal GDP"), profiles)
+    assert [(r.series.table_key, r.confidence) for r in result.records] == [
+        ("same", 0.85), ("unknown", 0.8), ("different", 0.75)]
+    reasons = {r.series.table_key: r.reason for r in result.records}
+    assert reasons == {"same": "keyword overlap; unit same +0.05", "unknown": "keyword overlap",
+                       "different": "keyword overlap; unit different -0.05"}
+    assert [r.compatibility.unit for r in result.records] == ["same", "different", "different"]
+    # A demand unit that is not one of the table's codes (EUR, percent_of_gdp) ranks nothing.
+    with SQLiteMatchStore(matching.options["store"].path.parent / "other") as store:
+        flat = matching(demand("Nominal GDP", unit="percent_of_gdp"), profiles, store=store)
+    assert {r.confidence for r in flat.records} == {0.8}
+
+
+def test_oecd_unit_suffix_is_dropped_only_when_the_scale_is_confirmed(matching):
+    confirmed = make_profile(unit="USD_EXC ×10^6", scale={"multiplier": 1000000, "evidence": "UNIT_MULT=6"},
+                             series=make_series(source_id="intl-oecd", table_key="a"))
+    unconfirmed = make_profile(unit="USD_EXC ×10^6", series=make_series(source_id="intl-oecd", table_key="b"))
+    currency = make_profile(unit="USD ×10^6", scale={"multiplier": 1000000, "evidence": "UNIT_MULT=6"},
+                            series=make_series(source_id="intl-oecd", table_key="c"))  # a currency, not listed
+    profiles = [confirmed, unconfirmed, currency]
+    matching.seed(profiles)
+    oecd = consumer(allowed_sources=["intl-oecd"],
+                    models={"consumer": "example-consumer", "authorized_sources": ["intl-oecd"]})
+    result = matching(demand("Nominal GDP"), profiles, consumer=oecd)
+    assert {r.series.table_key: r.confidence for r in result.records} == {"a": 0.85, "b": 0.8, "c": 0.8}
+
+
+def test_unit_suffix_and_padding_are_not_inferred_for_other_sources(matching):
+    # canonical_unit drops the suffix for OECD only, and never strips spaces: these units are not in the table.
+    suffix = make_profile(unit="USD ×10^6", scale={"multiplier": 1000000, "evidence": "UNIT_MULT=6"},
+                          series=make_series(table_key="suffix"))  # intl-wdi
+    padded = make_profile(unit=" current US$ ", series=make_series(table_key="padded"))
+    matching.seed([suffix, padded])
+    result = matching(demand("Nominal GDP"), [suffix, padded])
+    assert {r.series.table_key: (r.confidence, r.reason) for r in result.records} == {
+        "suffix": (0.8, "keyword overlap"), "padded": (0.8, "keyword overlap")}
+
+
+def test_matching_algorithm_version_is_part_of_the_stored_configuration(matching, monkeypatch):
+    profile = make_profile(unit="USD")
+    matching.seed([profile])
+    first = matching(profiles=[profile])
+    assert matching() == first
+    monkeypatch.setattr(matching_module, "MATCH_ALGORITHM", matching_module.MATCH_ALGORITHM + 1)
+    # The old result is not reused: a stored run of another algorithm is reported, never returned as current.
+    with pytest.raises(ValueError, match="configuration changed"):
+        matching()
+    request = demand()
+    config = matching_module._matching_config(request, consumer(), True, True, None, 10)[0]
+    monkeypatch.undo()
+    assert matching_module._matching_config(request, consumer(), True, True, None, 10)[0] != config
+
+
 @pytest.mark.parametrize("bad", [[], [[1.0]], [[float("nan")] * 64], [[float("inf")] * 64]])
 def test_invalid_embeddings_leave_matches_unpublished(matching, bad):
     class InvalidEmbedder(HashEmbedder):
@@ -291,3 +380,33 @@ def test_generation_mismatch_fails_instead_of_using_latest_evidence(matching):
     matching.observations.query_readonly = lambda *args, **kwargs: wrong_generation
     with pytest.raises(ValueError, match="generation mismatch"):
         matching(profiles=[profile])
+
+
+def test_evidence_reads_use_the_batch_timeout_and_a_timeout_still_propagates(matching):
+    from datumoj.eltiro.contracts import BATCH_QUERY_TIMEOUT_S
+    from datumoj.rikolto.core.contracts import QueryTimeout
+
+    class Timed:
+        """Reads taking `seconds` fail like the real store when timeout_s is shorter."""
+
+        def __init__(self, backing, seconds):
+            self.backing, self.seconds, self.timeouts = backing, seconds, []
+
+        def describe(self):
+            return self.backing.describe()
+
+        def query_readonly(self, sql, max_rows=1000, timeout_s=10, **kwargs):
+            self.timeouts.append(timeout_s)
+            if self.seconds > timeout_s:
+                raise QueryTimeout("timeout")
+            return self.backing.query_readonly(sql, max_rows, timeout_s, **kwargs)
+
+    profile = make_profile(unit=" usd ")
+    matching.seed([profile])
+    slow_but_ok = Timed(matching.observations, BATCH_QUERY_TIMEOUT_S - 1)
+    matching(demand("Nominal GDP"), [profile], observations=slow_but_ok)
+    assert slow_but_ok.timeouts and set(slow_but_ok.timeouts) == {BATCH_QUERY_TIMEOUT_S}
+    too_slow = Timed(matching.observations, BATCH_QUERY_TIMEOUT_S + 1)
+    with pytest.raises(QueryTimeout):
+        matching(demand("Nominal GDP"), [profile.model_copy(update={"generation": 2})],
+                 observations=too_slow, generation=2)

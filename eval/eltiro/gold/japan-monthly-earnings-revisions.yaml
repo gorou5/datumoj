@@ -1,6 +1,6 @@
 schema: "eltiro.eval.gold/v1"
 demand_id: "japan-monthly-earnings-revisions"
-demand_version: 1
+demand_version: 2
 entries:
   - id: "estat-cash-earnings"
     indicator_key: "cash_earnings_jpy"

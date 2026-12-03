@@ -15,7 +15,7 @@ import time
 import uuid
 from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout, suppress
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from threading import Lock
 
@@ -31,7 +31,7 @@ from datumoj.rikolto.capacity import (
     mark_only_estimate,
 )
 from datumoj.rikolto.core.budget import ParseBudget
-from datumoj.rikolto.core.contracts import PreconditionFailed, StateObject
+from datumoj.rikolto.core.contracts import PreconditionFailed, RegistryError, StateObject
 from datumoj.rikolto.core.http import PoliteHttpFetcher
 from datumoj.rikolto.core.lease import LEASE_KEY, LeaseError, LeaseManager
 from datumoj.rikolto.core.models import FetchOutcome, PublishState
@@ -39,7 +39,14 @@ from datumoj.rikolto.core.monitor import _ledger_first_attempts, evaluate_cloud_
 from datumoj.rikolto.core.nas_receipt import read_receipt
 from datumoj.rikolto.core.registry import load_registry
 from datumoj.rikolto.core.runner import DEFAULT_MAX_RUN_SECONDS
-from datumoj.rikolto.core.schedule import Scheduler, utcnow, workspace_lock, write_control
+from datumoj.rikolto.core.schedule import (
+    Scheduler,
+    read_control,
+    set_enabled,
+    utcnow,
+    workspace_lock,
+    write_control,
+)
 from datumoj.rikolto.core.state import StateManager, local_write
 from datumoj.rikolto.core.state_s3 import S3StateObjectStore, probe_conditional_writes
 from datumoj.rikolto.index.vector import maintain_vectors
@@ -71,6 +78,13 @@ def _quiet():
             yield
         finally:
             logging.disable(previous)
+
+
+def _import_progress(event, started, **fields):
+    # Stage, release id, counts and elapsed time only: never source text or storage configuration.
+    row = {"event": event, **fields, "elapsed_s": round(time.monotonic() - started, 3)}
+    with suppress(OSError, ValueError):  # a closed progress channel must not fail the import itself
+        print(json.dumps(row), file=sys.__stderr__, flush=True)
 
 
 def _progress(event, started, record=None):
@@ -554,9 +568,10 @@ def check() -> dict:
 
 
 def run(*, work_dir: Path | None = None, max_embed: int = 1000, max_minutes: float = 40,
-        reserve_minutes: float = 10, no_cleanup: bool = False) -> dict:
+        reserve_minutes: float = 10, no_cleanup: bool = False, enable=(), run_now=()) -> dict:
     return _round(work_dir=work_dir, max_embed=max_embed, max_minutes=max_minutes,
-                  reserve_minutes=reserve_minutes, embed_only=False, no_cleanup=no_cleanup)
+                  reserve_minutes=reserve_minutes, embed_only=False, no_cleanup=no_cleanup, enable=enable,
+                  run_now=run_now)
 
 
 def embed(*, work_dir: Path | None = None, max_minutes: float,
@@ -600,6 +615,31 @@ def _capacity_row(history, root, now, listing):
         return None
 
 
+# Upper bound per embedded chunk: 4096 dimensions (4x the 1024 in use) x 4-byte floats, plus 8 KiB row overhead.
+_EMBED_CHUNK_BYTES = 4096 * 4 + 8192
+# Margin for rewritten SQLite blocks (256 KiB each) and Lance manifest/version files.
+_EMBED_METADATA_MARGIN = 64_000_000
+_EMBED_SMALL_FILES = frozenset({"runs.jsonl", "control.json", "vectors/vectors-state.json", "vectors-state.json"})
+
+
+def _embed_upper_bound(manager, history):
+    """Upper bound of an embedding round's upload from the remote vector state, without restoring."""
+    if not history:
+        return 0
+    stores = {copy.name: copy for copy in history[0].stores}
+    # Before the first vector is written the list is published under its bare name.
+    state_copy = stores.get("vectors/vectors-state.json") or stores["vectors-state.json"]
+    found = manager.store.get(state_copy.key)
+    if found is None or hashlib.sha256(found[0]).hexdigest() != state_copy.sha256:
+        raise ValueError("vector_state_unreadable")
+    missing = json.loads(found[0])["missing"]
+    chunks = [item["chunks"] for item in missing.values()]
+    if any(type(count) is not int or count < 0 for count in chunks):
+        raise ValueError("vector_state_invalid")
+    small = sum(copy.size_bytes for name, copy in stores.items() if name in _EMBED_SMALL_FILES)
+    return sum(chunks) * _EMBED_CHUNK_BYTES + small + _EMBED_METADATA_MARGIN
+
+
 def _round_capacity(manager, *, embed_only=False, weekly_report=False, listing=None):
     current = estimate = None
     try:
@@ -608,14 +648,10 @@ def _round_capacity(manager, *, embed_only=False, weekly_report=False, listing=N
         else:  # the caller wants the listing too: measure once and hand both back
             current, found = _measure_storage(manager.store)
             listing[:] = [found]
-        # Embedding republishes local stores. Budget a complete replacement of
-        # the current stores, without counting checksum-only SQLite descriptors.
         if weekly_report:
             estimate = WEEKLY_REPORT_RESERVE
         else:
-            history = manager.list() if embed_only else []
-            estimate = sum(copy.size_bytes for copy in history[0].stores
-                           if copy.format != "sqlite-blocks-v1") if history else 0
+            estimate = _embed_upper_bound(manager, manager.list()) if embed_only else 0
     except Exception:  # noqa: BLE001 -- An unavailable inventory/estimate must fail closed.
         estimate = None
     return gate(current, estimate, "optional" if embed_only or weekly_report else "essential",
@@ -829,6 +865,8 @@ def project(*, work_dir: Path | None = None, write: bool = False) -> dict:
         try:
             root = _empty_work_root(work_dir, stack)
             manager = wiring.build_state(root)
+            if isinstance(manager.store, S3StateObjectStore):
+                manager.transfer_workers = 8
             phase = "restore"
             history = manager.list()
             number = history[0].generation if history else 0
@@ -926,6 +964,226 @@ def project(*, work_dir: Path | None = None, write: bool = False) -> dict:
 
 _PROJECT_REFUSALS = frozenset({"generation_changed", "orphan_generation", "storage_conditional_unsupported",
                                "workspace_not_empty"})
+_IMPORT_REFUSALS = _PROJECT_REFUSALS | {"manifest_invalid", "file_missing", "file_mismatch",
+                                        "replace_identity_mismatch", "replace_legacy_table"}
+_SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+
+
+def _load_import_manifest(path, files_dir):
+    """Validate the manifest and every file's size and SHA-256 before any storage access."""
+    try:
+        entries = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise ValueError("manifest_invalid") from None
+    keys = {"source", "release_id", "released_at", "file", "sha256", "bytes"}
+    if not isinstance(entries, list) or not entries:
+        raise ValueError("manifest_invalid")
+    loaded = []
+    for entry in entries:
+        if not isinstance(entry, dict) or set(entry) != keys:
+            raise ValueError("manifest_invalid")
+        try:
+            day = date.fromisoformat(entry["released_at"])
+            if day.isoformat() != entry["released_at"]:
+                raise ValueError
+        except (TypeError, ValueError):
+            raise ValueError("manifest_invalid") from None
+        if (not all(isinstance(entry[k], str) and entry[k].strip() for k in ("source", "release_id", "file"))
+                or Path(entry["file"]).name != entry["file"] or entry["file"] in {".", ".."}
+                or not isinstance(entry["sha256"], str) or not _SHA256.match(entry["sha256"])
+                or type(entry["bytes"]) is not int or entry["bytes"] < 0):
+            raise ValueError("manifest_invalid")
+        loaded.append({**entry, "day": day})
+    if (len({(e["source"], e["release_id"]) for e in loaded}) != len(loaded)
+            or len({e["file"] for e in loaded}) != len(loaded)):
+        raise ValueError("manifest_invalid")
+    for entry in loaded:
+        file = Path(files_dir) / entry["file"]
+        if file.is_symlink() or not file.is_file():
+            raise ValueError("file_missing")
+        digest, size = hashlib.sha256(), 0
+        with file.open("rb") as stream:
+            while block := stream.read(1 << 20):
+                digest.update(block)
+                size += len(block)
+        if size != entry["bytes"] or digest.hexdigest() != entry["sha256"]:
+            raise ValueError("file_mismatch")
+        entry["path"] = file
+    return loaded
+
+
+def _stored_release_ids(deps, source_id):
+    """Release ids already in the restored observation history of one source."""
+    import duckdb
+
+    from datumoj.rikolto.store.observations import _install_published_segments
+
+    store = deps.observations
+    files = sorted((store._parquet / source_id).glob("*.parquet"))
+    if not files:
+        return set()
+    # Same preparation as ObservationStore.import_release, so restored history is readable.
+    with store._describe_lock:
+        if store._needs_install:
+            _install_published_segments(store.root)
+            store._needs_install = False
+        if store._needs_migration:
+            store._migrate_history()
+    with duckdb.connect() as con:
+        scan = store._scan(files, store.root, history=True)
+        return {row[0] for row in con.sql(f"SELECT DISTINCT release_id FROM ({scan})").fetchall()
+                if row[0] is not None}
+
+
+def import_release(*, manifest: Path, files_dir: Path, work_dir: Path | None = None, write: bool = False,
+                   replace_releases: tuple[str, ...] | list[str] = ()) -> dict:
+    """Import manually downloaded historical releases; preview locally unless explicitly writing.
+
+    Only the release ids named in ``replace_releases`` are replaced when they already exist: their stored
+    rows (current and history alike) are swapped in place for the new parse, which must cover exactly the
+    same observation identities; everything else already stored is skipped.
+    """
+    from datumoj.rikolto.core.rawstore import FileRawStore
+
+    result = {"capacity": gate(None, None, "optional"), "write": write, "releases": []}
+    deps = leases = lease = None
+    phase = "manifest"
+    started = time.monotonic()
+    with ExitStack() as stack, _quiet():
+        try:
+            entries = _load_import_manifest(manifest, files_dir)
+            named = set(replace_releases)
+            if not named <= {e["release_id"] for e in entries}:
+                raise ValueError("manifest_invalid")
+            _import_progress("manifest_checked", started, releases=len(entries))
+            phase = "configuration"
+            root = _empty_work_root(work_dir, stack)
+            manager = wiring.build_state(root)
+            if isinstance(manager.store, S3StateObjectStore):
+                manager.transfer_workers = 8  # one worker restores the ~3 GB generation past the 60-minute job limit
+            phase = "restore"
+            history = manager.list()
+            number = history[0].generation if history else 0
+            _import_progress("restore_start", started, restoring=bool(history))
+            if history:
+                manager.restore(root, generation=number, raw="remote")
+            else:
+                root.mkdir(parents=True, exist_ok=True)
+            _import_progress("restore_end", started)
+            with workspace_lock(root):
+                phase = "initialization"
+                # A preview must not upload: its raw stays in the disposable work directory.
+                deps = wiring.build(root, {"vectors": None, **({} if write else {"raw": FileRawStore(root)})})
+                existing = {}
+                for entry in entries:
+                    if entry["source"] not in existing:
+                        existing[entry["source"]] = _stored_release_ids(deps, entry["source"])
+                replacing = [e for e in entries
+                             if e["release_id"] in named and e["release_id"] in existing[e["source"]]]
+                todo = [e for e in entries if e["release_id"] not in existing[e["source"]] or e in replacing]
+                result["releases"] = [
+                    {"release_id": e["release_id"], "released_at": e["released_at"],
+                     "status": "pending" if e in todo and e not in replacing
+                     else "would_replace" if e in replacing else "skipped_existing"} for e in entries]
+                for e in replacing:  # refuse before any lease or write when the new parse is not the same identities
+                    wiring.check_release_replacement(deps, e["source"], e["path"], e["release_id"], e["day"])
+                estimate = sum(e["bytes"] for e in todo)
+                phase = "estimate"
+                result["current_bytes"] = _project_storage_bytes(manager.store)
+                result["capacity"] = gate(result["current_bytes"], estimate, "optional")
+
+                def run_imports():
+                    for entry, report in zip(entries, result["releases"], strict=True):
+                        if entry not in todo:
+                            continue
+                        _import_progress("import_start", started, release_id=entry["release_id"])
+                        try:
+                            done = wiring.import_observation_release(
+                                deps, entry["source"], entry["path"], entry["release_id"], entry["day"],
+                                **({"replace": True} if entry in replacing else {}))
+                        except Exception:
+                            result["failed_release"] = entry["release_id"]
+                            raise
+                        status = ("replaced" if write else "would_replace") if entry in replacing else (
+                            "imported" if write else "previewed")
+                        report.update(status=status, observations=done["observations"], warnings=done["warnings"])
+                        if entry in replacing:
+                            report.update({k: done[k] for k in ("replaced_current_rows", "replaced_history_rows")})
+                        _import_progress("import_end", started, release_id=entry["release_id"],
+                                         observations=done["observations"])
+
+                if not write:
+                    phase = "import"
+                    with local_write(root):
+                        run_imports()
+                    return result
+                _report_capacity(result["capacity"])
+                if not result["capacity"]["allowed"]:
+                    result["capacity"]["skipped_steps"] = ["import"]
+                    result.update(exit_status=1, reason="storage_limit_exceeded")
+                    return result
+                if not todo:
+                    return {**result, "generation": number}
+                phase = "lease_acquire"
+                leases = LeaseManager(manager.store)
+                lease = leases.acquire(f"{manager.writer.kind}/{uuid.uuid4().hex}", force=True)
+                with leases.maintain(lease) as check:
+                    current = manager.list()
+                    if (current[0].generation if current else 0) != number:
+                        raise ValueError("generation_changed")
+                    if manager.store.get(f"generations/{number + 1}.json") is not None:
+                        raise ValueError("orphan_generation")
+                    phase = "storage_check"
+                    result["before_bytes"] = _project_storage_bytes(manager.store)
+                    result["capacity"] = gate(result["before_bytes"], estimate, "optional")
+                    _report_capacity(result["capacity"])
+                    if not result["capacity"]["allowed"]:
+                        result["capacity"]["skipped_steps"] = ["import"]
+                        result.update(exit_status=1, reason="storage_limit_exceeded")
+                        return result
+                    if not _probe_lease_writes(manager.store, check):
+                        raise ValueError("storage_conditional_unsupported")
+                    manager.before_write = _throttled_check(check)
+                    manager.before_metadata_write = manager.before_publish = check
+                    if isinstance(manager, StateManager) and manager.specs is None:
+                        manager.specs = deps.registry.all()
+                    phase = "import"
+                    deps.raw = _RawUploads(deps.raw)
+                    with local_write(root):
+                        run_imports()
+                    result["uploaded_raw_bytes"] = deps.raw.bytes
+                    phase = "publish"
+                    check()
+                    _import_progress("publish_start", started)
+                    generation = (StateManager.push(manager, retain_local=True)
+                                  if isinstance(manager, StateManager) else manager.push())
+                    result["generation"] = generation.generation
+                    _import_progress("publish_end", started, generation=generation.generation)
+                    phase = "post_publish_check"
+                    result["after_bytes"] = _project_storage_bytes(manager.store)
+                    if result["after_bytes"] >= LIMITS.stop:
+                        result["capacity"]["next_round"] = "cleanup_only"
+        except Exception as error:  # noqa: BLE001 -- Hide source text and SDK configuration at the cloud boundary.
+            known = isinstance(error, ValueError) and str(error) in _IMPORT_REFUSALS
+            result.update(exit_status=1, reason=str(error) if known else f"{phase}_failed")
+            if write and "generation" not in result:  # after publish, entries are already live
+                for report in result["releases"]:
+                    if report["status"] in {"imported", "pending", "replaced", "would_replace"}:
+                        report["status"] = "not_published"
+        finally:
+            if deps is not None:
+                for name in ("manifest", "chunks", "keyword", "catalog", "change_log", "raw"):
+                    close = getattr(getattr(deps, name, None), "close", None)
+                    if callable(close):
+                        with suppress(Exception):
+                            close()
+            if lease is not None:
+                try:
+                    leases.release(lease.holder, lease.token)
+                except Exception:  # noqa: BLE001 -- Release failures must be visible.
+                    result["exit_status"] = 1
+                    result.setdefault("reason", "lease_release_failed")
+    return result
 
 
 def _probe_lease_writes(store, check):
@@ -1094,7 +1352,10 @@ def cleanup_only(*, work_dir: Path | None = None, max_minutes: float, delete: bo
     return result
 
 
-def _round(*, work_dir, max_embed, max_minutes, reserve_minutes, embed_only, no_cleanup=False):
+def _round(*, work_dir, max_embed, max_minutes, reserve_minutes, embed_only, no_cleanup=False, enable=(),
+           run_now=()):
+    enable = list(dict.fromkeys(enable))
+    run_now = list(dict.fromkeys(run_now))
     result = {"status": "failed", "exit_status": 1, "generation": None,
               "sources": [], "source_health": [], "due": 0, "new": 0, "unchanged": 0, "parsed": 0,
               "failed_sources": [], "reason": None, "budget_exhausted": False,
@@ -1106,6 +1367,18 @@ def _round(*, work_dir, max_embed, max_minutes, reserve_minutes, embed_only, no_
                   "embedded": 0, "vector_pending": 0, "embedding_deferred": 0, "embedding_failed": 0,
                   "budget_exhausted": False, "reason": None, "publish_timings": {}, "restore_timings": {}}
     result["capacity"] = gate(None, None, "optional" if embed_only else "essential")
+    if enable or run_now:
+        # Reject unknown ids before any storage access.
+        try:
+            known = {spec.id for spec in load_registry(Path(__file__).resolve().parents[3] / "sources").all()}
+        except RegistryError:
+            result.update(reason="registry_invalid", phase="configuration")
+            return result
+        if not set(enable) | set(run_now) <= known:
+            result.update(reason="unknown_source", phase="configuration")
+            return result
+        if enable:
+            result["enabled_sources"] = []
     cleanup_enabled = not no_cleanup and os.environ.get("R2_CLEANUP", "on").lower() != "off"
     raw_cleanup_enabled = os.environ.get("R2_RAW_CLEANUP", "off").lower() == "on"
     orphan_raw_cleanup_enabled = os.environ.get("R2_ORPHAN_RAW_CLEANUP", "off") == "on"
@@ -1257,11 +1530,37 @@ def _round(*, work_dir, max_embed, max_minutes, reserve_minutes, embed_only, no_
                             write_control(root, {"enabled": True, "sources": {
                                 spec.id: {"enabled": True} for spec in deps.registry.all()
                             }}, now=utcnow())
+                        if enable:
+                            phase = "enable"
+                            control = read_control(root)
+                            if not control["enabled"]:
+                                result["enable_note"] = "control_disabled"  # never flip the master switch
+                            else:
+                                newly = [source_id for source_id in enable
+                                         if not control["sources"].get(source_id, {}).get("enabled")]
+                                if newly:
+                                    set_enabled(root, True, newly, now=utcnow())
+                                result["enabled_sources"] = newly
                         phase = "due"
                         scheduler = Scheduler(root, deps.registry.all(), lambda spec: None)
                         if hasattr(scheduler, "observe_enabled"):
                             scheduler.observe_enabled()
                         due = _due(scheduler, root)
+                        if run_now:
+                            # Named sources skip their interval and go first; switched-off ones stay off.
+                            runnable = {row["source_id"] for row in scheduler.status()["sources"]
+                                        if row["effective_enabled"]}
+                            # A manual source registered after control.json was written has no switch entry:
+                            # naming it is the human start. Run it this once without writing a switch;
+                            # an explicit entry or the master switch still keeps it off.
+                            control = read_control(root)
+                            if control["enabled"]:
+                                runnable |= {spec.id for spec in scheduler.sources.values()
+                                             if spec.schedule == "manual" and spec.id not in control["sources"]}
+                            first = [source_id for source_id in run_now if source_id in runnable]
+                            due = first + [source_id for source_id in due if source_id not in first]
+                            result["run_now"] = first
+                            result["run_now_skipped"] = [s for s in run_now if s not in runnable]
                         result["due"] = len(due)
                         remaining = max_embed
                         pipeline = getattr(deps, "pipeline_deps", None)
@@ -1376,12 +1675,32 @@ def _round(*, work_dir, max_embed, max_minutes, reserve_minutes, embed_only, no_
                             marked = manager.mark_raw(deps.registry.all(), utcnow())
                     except Exception:  # noqa: BLE001 -- Retention maintenance cannot fail the round.
                         marking_failed = 1
-                    phase = "publish"
-                    check()
                     if summary_row is not None:
-                        # Under the lease, before publication; a failure never stops the round.
+                        # Under the lease, before publication and before the upload estimate that must count it;
+                        # a failure never stops the round.
                         with suppress(Exception):
                             append_capacity_row(root, summary_row)
+                    if isinstance(manager, StateManager) and (embed_only or result["backfill_embedded"]):
+                        # Recheck with the bytes the push would really upload, before any upload.
+                        phase = "publish_capacity"
+                        upload = manager.upload_estimate()
+                        # Re-measure: this round may already have uploaded raw that the estimate no longer counts.
+                        gated = gate(_project_storage_bytes(manager.store), upload,
+                                     "optional" if embed_only else "essential")
+                        capacity["upload_estimate_bytes"] = upload
+                        if not gated["allowed"]:
+                            capacity.update(tier=gated["tier"], projected_bytes=gated["projected_bytes"],
+                                            reason=gated["reason"], allowed=False,
+                                            skipped_steps=[*capacity["skipped_steps"], "publish"])
+                            # A failure already seen this round keeps its non-zero exit.
+                            failed = bool(result["embedding_failed"] if embed_only else result["failed_sources"])
+                            result.update(status="failed" if failed else "skipped", exit_status=int(failed),
+                                          reason=("embedding_failed" if embed_only else "source_failed")
+                                          if failed else gated["reason"])
+                            _report_capacity(capacity)
+                            return result
+                    phase = "publish"
+                    check()
                     _progress("publish_start", started, result)
                     publish_started = time.monotonic()
                     try:

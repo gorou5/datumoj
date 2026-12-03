@@ -1290,3 +1290,171 @@ def test_cloud_round_migrates_legacy_never_run_control(world, monkeypatch):
     assert {row["source_id"] for row in later["source_health"]} == {spec.id for spec in world.specs}
     assert all(row["status"] == "missing" for row in later["source_health"])
     assert not (root / "runs.jsonl").exists()
+
+
+def _only_cloud0_enabled(world, name):
+    """Seed a published generation whose control.json only switches jp-cloud0 on."""
+    _, root = invoke(world, name, "--max-minutes", "0")
+    (root / "control.json").write_text(json.dumps({"enabled": True, "sources": {"jp-cloud0": {"enabled": True}}}))
+    StateManager(remote(world), root).push()
+
+
+@pytest.fixture
+def named(world, monkeypatch):
+    monkeypatch.setattr(cloud, "load_registry", lambda _: FakeRegistry(world.specs))
+    return world
+
+
+def test_enable_opens_only_named_source_and_runs_it_first(named):
+    world = named
+    _only_cloud0_enabled(world, "seed")
+    without, _ = invoke(world, "plain")
+    assert [r["source_id"] for r in without["sources"]] == ["jp-cloud0"] and "enabled_sources" not in without
+    world.clock[0] += timedelta(hours=1)
+    result, root = invoke(world, "enabled", "--enable", "jp-cloud1", "--enable", "jp-cloud0")
+    assert result["status"] == "completed" and result["enabled_sources"] == ["jp-cloud1"]
+    assert [r["source_id"] for r in result["sources"]] == ["jp-cloud1", "jp-cloud0"]
+    control = schedule.read_control(root)
+    assert control["enabled"] is True and set(control["sources"]) == {"jp-cloud0", "jp-cloud1"}
+    assert all(row["enabled"] is True for row in control["sources"].values())
+    assert_pulled(world, root, result["generation"])  # the published control.json equals the round's
+    # Naming an already enabled source changes nothing.
+    world.clock[0] += timedelta(hours=1)
+    again, _ = invoke(world, "again", "--enable", "jp-cloud1")
+    assert again["enabled_sources"] == []
+
+
+def test_run_now_runs_named_enabled_source_first_even_if_not_due(named):
+    world = named
+    first, _ = invoke(world, "first")
+    assert {r["source_id"] for r in first["sources"]} == {"jp-cloud0", "jp-cloud1", "jp-cloud2"}
+    world.clock[0] += timedelta(hours=1)
+    plain, _ = invoke(world, "plain")  # jp-cloud1 is daily, so not due an hour later
+    assert "jp-cloud1" not in {r["source_id"] for r in plain["sources"]} and "run_now" not in plain
+    world.clock[0] += timedelta(hours=1)
+    result, _ = invoke(world, "now", "--run-now", "jp-cloud1", "--run-now", "jp-cloud1")
+    assert result["status"] == "completed" and result["run_now"] == ["jp-cloud1"]
+    assert result["run_now_skipped"] == [] and "enabled_sources" not in result
+    assert result["sources"][0]["source_id"] == "jp-cloud1" and result["due"] == 3
+
+
+def test_run_now_does_not_run_a_switched_off_source(named):
+    world = named
+    _only_cloud0_enabled(world, "seed")
+    result, root = invoke(world, "now", "--run-now", "jp-cloud1")
+    assert result["run_now"] == [] and result["run_now_skipped"] == ["jp-cloud1"]
+    assert [r["source_id"] for r in result["sources"]] == ["jp-cloud0"]
+    assert set(schedule.read_control(root)["sources"]) == {"jp-cloud0"}
+
+
+def _add_manual_source(world, monkeypatch):
+    """Register a fourth, manual source on the same loopback server."""
+    base = world.specs[0]
+    manual = base.model_copy(update={"id": "jp-manual", "schedule": "manual"})
+    registry = FakeRegistry([*world.specs, manual])
+    world.overrides["registry"] = registry
+    monkeypatch.setattr(cloud, "load_registry", lambda _: registry)
+
+
+def _publish_switches(world, name, switches, *, master=True):
+    """Seed a published generation with exactly these switches, as one written before jp-manual was registered."""
+    _, root = invoke(world, name, "--max-minutes", "0")
+    (root / "control.json").write_text(json.dumps(
+        {"enabled": master, "sources": {key: {"enabled": value} for key, value in switches.items()}}))
+    StateManager(remote(world), root).push()
+
+
+def _ran(result):
+    return [row["source_id"] for row in result["sources"]]
+
+
+@pytest.mark.parametrize("switches", [
+    {"jp-cloud0": True},  # no entry: control.json predates the source
+    {"jp-cloud0": True, "jp-manual": True},
+])
+def test_run_now_runs_a_manual_source_once_without_touching_switches_or_schedule(world, monkeypatch, switches):
+    _add_manual_source(world, monkeypatch)
+    _publish_switches(world, "seed", switches)
+    result, root = invoke(world, "now", "--run-now", "jp-manual")
+    assert result["status"] == "completed" and _ran(result) == ["jp-manual", "jp-cloud0"]
+    assert result["run_now"] == ["jp-manual"] and result["run_now_skipped"] == []
+    control = schedule.read_control(root)
+    assert {key: row["enabled"] for key, row in control["sources"].items()} == switches
+    # Long afterwards it is still never due, so only the scheduled source runs.
+    world.clock[0] += timedelta(days=400)
+    later, root = invoke(world, "later")
+    assert _ran(later) == ["jp-cloud0"] and "run_now" not in later
+    assert not any(row["source_id"] == "jp-manual" for row in later["source_health"])
+    assert schedule.read_control(root)["sources"].keys() == switches.keys()
+
+
+@pytest.mark.parametrize("switches", [{"jp-cloud0": True}, {"jp-cloud0": True, "jp-manual": True}])
+def test_a_manual_source_does_not_run_unless_named(world, monkeypatch, switches):
+    _add_manual_source(world, monkeypatch)
+    _publish_switches(world, "seed", switches)
+    result, _ = invoke(world, "plain")
+    assert _ran(result) == ["jp-cloud0"]
+    world.clock[0] += timedelta(hours=1)
+    other, _ = invoke(world, "other", "--run-now", "jp-cloud0")  # naming another source does not start it either
+    assert _ran(other) == ["jp-cloud0"] and other["run_now"] == ["jp-cloud0"]
+
+
+@pytest.mark.parametrize("switches,master", [
+    ({"jp-cloud0": True, "jp-manual": False}, True),
+    ({"jp-cloud0": True}, False),
+    ({"jp-cloud0": True, "jp-manual": True}, False),
+])
+def test_run_now_does_not_run_a_switched_off_manual_source(world, monkeypatch, switches, master):
+    _add_manual_source(world, monkeypatch)
+    _publish_switches(world, "seed", switches, master=master)
+    result, root = invoke(world, "now", "--run-now", "jp-manual")
+    assert result["run_now"] == [] and result["run_now_skipped"] == ["jp-manual"]
+    assert _ran(result) == (["jp-cloud0"] if master else [])
+    control = schedule.read_control(root)
+    assert control["enabled"] is master
+    assert {key: row["enabled"] for key, row in control["sources"].items()} == switches
+
+
+def test_run_now_unknown_source_is_rejected_before_storage(named):
+    result, root = invoke(named, "unknown", "--run-now", "jp-nope")
+    assert result["reason"] == "unknown_source" and result["exit_status"] == 1
+    assert not named.tokens and not root.exists()
+
+
+def test_enable_unknown_source_is_rejected_before_storage(named):
+    manager = wiring.build_state(named.tmp / "unused")
+    before = manager.list()
+    result, root = invoke(named, "unknown", "--enable", "jp-cloud1", "--enable", "jp-nope")
+    assert result["reason"] == "unknown_source" and result["exit_status"] == 1
+    assert not named.tokens and not root.exists() and manager.list() == before
+
+
+def test_enable_reports_invalid_registry_as_result(world, monkeypatch):
+    def broken(_):
+        raise cloud.RegistryError("bad yaml")
+
+    monkeypatch.setattr(cloud, "load_registry", broken)
+    result, root = invoke(world, "broken", "--enable", "jp-cloud1")
+    assert result["reason"] == "registry_invalid" and result["exit_status"] == 1
+    assert not world.tokens and not root.exists()
+
+
+def test_enable_leaves_switches_alone_when_capacity_refuses(named, monkeypatch):
+    world = named
+    _only_cloud0_enabled(world, "seed")
+    before = remote(world).list()
+    monkeypatch.setattr(cloud, "_round_capacity", lambda *a, **kw: cloud.gate(None, None, "essential"))
+    result, root = invoke(world, "refused", "--enable", "jp-cloud1")
+    assert result["status"] == "failed" and result["enabled_sources"] == []
+    assert "jp-cloud1" not in schedule.read_control(root)["sources"]
+    assert remote(world).list() == before
+
+
+def test_enable_does_not_flip_master_switch(named):
+    world = named
+    _, root = invoke(world, "seed", "--max-minutes", "0")
+    (root / "control.json").write_text(json.dumps({"enabled": False, "sources": {}}))
+    StateManager(remote(world), root).push()
+    result, root = invoke(world, "off", "--enable", "jp-cloud1")
+    assert result["enable_note"] == "control_disabled" and result["enabled_sources"] == [] and result["sources"] == []
+    assert schedule.read_control(root) == {"enabled": False, "sources": {}}

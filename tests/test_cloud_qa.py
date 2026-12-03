@@ -247,6 +247,59 @@ def test_restored_replica_answers_sql_and_version_for_the_restored_generation(pu
     assert call["error_code"] is None and call["data"]["rows"] == [[0]]
 
 
+def publish_next(remote, tmp_path):
+    return StateManager(remote, tmp_path / "source", writer=StateWriter(kind="actions", run_id="synthetic-qa-2")).push()
+
+
+def test_restore_generation_restores_an_older_generation_and_latest_the_newest(published_qa, remote, tmp_path):
+    first, second = published_qa.generation, publish_next(remote, tmp_path).generation
+    assert qa.generation_history(tmp_path / "unused") == [second, first]
+    assert not (tmp_path / "unused").exists()
+    before = {key: remote.get(key) for key in remote.list()}
+    for target, restore, expected in (("older", lambda root: qa.restore_generation(root, first), first),
+                                      ("newest", qa.restore_latest, second)):
+        assert restore(tmp_path / target) == expected
+        record = json.loads((tmp_path / target / "state-pull.json").read_text())
+        assert record["generation"] == expected
+    assert {key: remote.get(key) for key in remote.list()} == before
+
+
+def test_restore_generation_refuses_a_generation_that_does_not_exist(published_qa, tmp_path):
+    with pytest.raises(qa.Failure, match="^generation_not_found$"):
+        qa.restore_generation(tmp_path / "replica", published_qa.generation + 1)
+    assert not (tmp_path / "replica").exists()
+
+
+def test_restore_generation_refuses_an_unverified_generation(published_qa, tmp_path, monkeypatch):
+    monkeypatch.setattr(wiring._ReleaseStateManager, "restore",
+                        lambda self, root, generation=None, **kwargs: {"generation": generation, "verified": False})
+    with pytest.raises(qa.Failure, match="^unverified_generation$"):
+        qa.restore_generation(tmp_path / "replica", published_qa.generation)
+    assert not (tmp_path / "replica/state-pull.json").exists()
+
+
+@pytest.mark.parametrize("latest", [True, False])
+def test_a_publication_during_the_restore_only_fails_the_latest_restore(
+    published_qa, remote, tmp_path, monkeypatch, latest,
+):
+    original = wiring._ReleaseStateManager.restore
+
+    def publish_afterwards(self, *args, **kwargs):
+        report = original(self, *args, **kwargs)
+        monkeypatch.setenv("DATUMOJ_RAW_BACKEND", "local")
+        publish_next(remote, tmp_path)
+        return report
+
+    monkeypatch.setattr(wiring._ReleaseStateManager, "restore", publish_afterwards)
+    target = tmp_path / "replica"
+    if latest:
+        with pytest.raises(qa.Failure, match="^generation_changed$"):
+            qa.restore_latest(target)
+        assert not (target / "state-pull.json").exists()
+    else:
+        assert qa.restore_generation(target, published_qa.generation) == published_qa.generation
+
+
 def test_generation_mismatch_stops_at_restore(published_qa, tmp_path, question_path, monkeypatch, capfd):
     from datumoj.rikolto.core import pull
 

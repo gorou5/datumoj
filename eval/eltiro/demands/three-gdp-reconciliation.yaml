@@ -45,6 +45,8 @@ indicators:
     examples:
       positive:
         - "World Bank WDI: GDP (current LCU)"
+        - "OECD: Gross domestic product, current prices, national currency"
+        - "IMF WEO: Gross domestic product, current prices, national currency"
       negative:
         - "以美元计的 GDP"
 

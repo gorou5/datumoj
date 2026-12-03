@@ -18,20 +18,28 @@ indicators:
   - key: exports_usd
     concept: 日本为报告方、美国为伙伴方的年度货物出口总额，当年美元，FOB
     unit: USD
-    preferred_sources: [intl-un-comtrade, intl-wto]
+    preferred_sources: [intl-comtrade, intl-wto]
     min_sources: 2
     keep_separate_by: [source, release, methodology]
     examples:
-      positive: ["日本报告的对美国货物出口，全部商品，FOB"]
+      positive:
+        - "日本报告的对美国货物出口，全部商品，FOB"
+        # English wordings of the source's own series names (WISTERIA-907): the profile text of a Comtrade series is just
+        # "Exports"; the Chinese wording above shares no word with it.
+        - "UN Comtrade: Exports, reporter Japan, partner USA, TOTAL, FOB"
+        - "WTO: Merchandise exports, Japan"
       negative: ["全球伙伴合计", "服务贸易", "美国对日本出口", "净出口"]
   - key: imports_usd
     concept: 美国为报告方、日本为伙伴方的年度货物进口总额，当年美元，保留来源估价口径
     unit: USD
-    preferred_sources: [intl-un-comtrade, intl-wto]
+    preferred_sources: [intl-comtrade, intl-wto]
     min_sources: 2
     keep_separate_by: [source, release, methodology]
     examples:
-      positive: ["美国报告的自日本货物进口，全部商品，来源原始估价"]
+      positive:
+        - "美国报告的自日本货物进口，全部商品，来源原始估价"
+        - "UN Comtrade: Imports, reporter USA, partner Japan, TOTAL, CIF"
+        - "WTO: Merchandise imports, USA"
       negative: ["日本自美国进口", "全球伙伴合计", "出口减进口"]
 align:
   keys: [year, source]

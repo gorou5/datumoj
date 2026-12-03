@@ -183,11 +183,14 @@ def cloud_run(
     max_embed: int = typer.Option(1000, "--max-embed", min=0, help="整轮嵌入块数上限"),
     max_minutes: float = typer.Option(40, "--max-minutes", min=0, help="从本轮开始到发布前的工作预算（分钟）"),
     reserve_minutes: float = typer.Option(10, "--reserve-minutes", min=0, help="另留给发布和收尾的余量（分钟）"),
+    enable: list[str] = typer.Option([], "--enable", help="本轮先开启的来源 ID，可重复；只开启点名的来源"),
+    run_now: list[str] = typer.Option([], "--run-now", help="本轮不论是否到期都先跑的来源 ID，可重复；未开启的不跑"),
 ) -> None:
     from datumoj.rikolto.cloud import run
 
     result = run(work_dir=work_dir, max_embed=max_embed, max_minutes=max_minutes,
-                 reserve_minutes=reserve_minutes, **({"no_cleanup": True} if no_cleanup else {}))
+                 reserve_minutes=reserve_minutes, **({"no_cleanup": True} if no_cleanup else {}),
+                 **({"enable": enable} if enable else {}), **({"run_now": run_now} if run_now else {}))
     typer.echo(_json(result))
     raise typer.Exit(result["exit_status"])
 
@@ -216,6 +219,22 @@ def cloud_project(
     from datumoj.rikolto.cloud import project
 
     result = project(work_dir=work_dir, write=write)
+    typer.echo(_json(result))
+    raise typer.Exit(result.get("exit_status", 0))
+
+
+@cloud_app.command("import-release")
+def cloud_import_release(
+    manifest: Path = typer.Option(..., "--manifest", exists=True, dir_okay=False, help="导入清单 JSON"),
+    files_dir: Path = typer.Option(..., "--files-dir", exists=True, file_okay=False, help="清单里文件所在目录"),
+    work_dir: Path | None = typer.Option(None, "--work-dir", help="空的工作目录；默认使用临时目录"),
+    write: bool = typer.Option(False, "--write/--dry-run", help="确认预演后写入；默认只预演"),
+    replace: list[str] = typer.Option([], "--replace", help="替换已有的该发布（只删历史行）；可重复"),
+) -> None:
+    from datumoj.rikolto.cloud import import_release
+
+    result = import_release(manifest=manifest, files_dir=files_dir, work_dir=work_dir, write=write,
+                            **({"replace_releases": replace} if replace else {}))
     typer.echo(_json(result))
     raise typer.Exit(result.get("exit_status", 0))
 
