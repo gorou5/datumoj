@@ -23,6 +23,7 @@ from pathlib import Path
 
 from datumoj.rikolto.core.contracts import SourceSpec
 from datumoj.rikolto.core.state import _raw_policy
+from datumoj.rikolto.crawlers.jma_feed import _updated_at
 from datumoj.rikolto.db_usage import _SOURCE, _bucket, _time, _versions
 from datumoj.rikolto.index.vector import delete_vectors, maintain_vectors
 from datumoj.rikolto.store.chunks import SqliteChunkStore
@@ -158,6 +159,16 @@ def _entry_id(meta: str | None) -> str | None:
     return entry if isinstance(entry, str) else None
 
 
+def _feed_time(meta: str | None) -> datetime | None:
+    """The feed's ``<updated>`` recorded on a JMA entry snapshot when it was fetched."""
+    try:
+        data = json.loads(meta or "{}")
+    except ValueError:
+        return None
+    value = data.get("feed_updated") if isinstance(data, dict) else None
+    return _updated_at(value) if isinstance(value, str) else None
+
+
 def _keep_run_boundaries(rows: Sequence, keeps: list[bool]) -> None:
     """Revive the row that separates two runs of the same hash, so dropping rows never merges them.
 
@@ -189,15 +200,22 @@ def _plan_manifest(mdb, now: datetime, specs: Sequence[SourceSpec], keep_shas: s
     rows = mdb.execute("SELECT seq,snapshot_id,source_id,resource_url,fetched_at,outcome,sha256,meta "
                        "FROM snapshots ORDER BY fetched_at,seq").fetchall()
     windows = {spec.id: _lookback(spec) for spec in specs if spec.kind == "jma_feed"}
+    feed_now: dict = {}  # source -> newest feed time seen; a lower bound of the feed the crawler reads next
+    for _, _, source, _, _, outcome, _, meta in rows:
+        if source in windows and outcome in ("ok", "not_modified") and (fed := _feed_time(meta)) is not None:
+            feed_now[source] = max(fed, feed_now.get(source, fed))
     newest: dict = {}
-    for seq, _, source, url, fetched_at, outcome, _, meta in rows:
+    for seq, _, source, url, _, outcome, _, meta in rows:
         key = (source, url)
         newest[key, "any"] = seq
         if outcome in ("ok", "not_modified"):
             newest[key, "success"] = seq
             if source in windows and (entry := _entry_id(meta)) is not None:
-                stamp = _time(fetched_at)  # the feed's own window is on entry time; fetch time is its closest local proxy
-                if stamp is None or windows[source] is None or now - stamp < windows[source]:
+                # The crawler keeps entries updated within the window before the current feed time. An entry is
+                # no newer than its feed and feed times only grow, so only records it can no longer ask for go;
+                # an unreadable feed time keeps the record.
+                fed = _feed_time(meta)
+                if windows[source] is None or fed is None or fed >= feed_now[source] - windows[source]:
                     newest[source, entry] = seq  # the crawler's "already saved" test reads this record
         if outcome == "ok":
             newest[key, "ok"] = seq

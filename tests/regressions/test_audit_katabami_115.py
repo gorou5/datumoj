@@ -88,10 +88,35 @@ def test_entry_outside_the_lookback_window_is_not_protected(tmp_path):
                      scope={"feeds": [HOST + "feed.xml"], "feed_lookback_days": 7, "index_retention_hours": 48})
     w = World(tmp_path / "data", [spec])
     url = HOST + "same.xml"
-    entry_doc(w, "jp-jma:old", "old body", url, 24 * 10, {"resource_type": "entry", "entry_id": HOST + "old"})
-    entry_doc(w, "jp-jma:new", "new body", url, 60, {"resource_type": "entry", "entry_id": HOST + "new"})
+    entry_doc(w, "jp-jma:old", "old body", url, 24 * 10, jma_meta("old", 24 * 10))
+    entry_doc(w, "jp-jma:new", "new body", url, 60, jma_meta("new", 60))
     go(w)
     assert snapshot_ids(w.root) == {"snap-2"}  # ten days old: past the 7-day window, dropped as before
+
+
+def jma_meta(entry, feed_hours):
+    return {"resource_type": "entry", "entry_id": HOST + entry, "feed_updated": ago(feed_hours).isoformat()}
+
+
+def test_window_follows_the_feed_time_not_the_fetch_time(tmp_path):
+    """CodeRabbit on #218: a feed whose <updated> stalls still lists entries fetched more than 7 days ago."""
+    spec = make_spec("jp-jma", kind="jma_feed", allowed_hosts=["www.data.jma.go.jp"],
+                     scope={"feeds": [HOST + "feed.xml"], "feed_lookback_days": 7, "index_retention_hours": 48})
+    w = World(tmp_path / "data", [spec])
+    url = HOST + "same.xml"
+    entry_doc(w, "jp-jma:old", "old body", url, 24 * 8, jma_meta("old", 24 * 8))
+    entry_doc(w, "jp-jma:new", "new body", url, 60, jma_meta("new", 48))
+    go(w)
+    assert snapshot_ids(w.root) == {"snap-1", "snap-2"}  # 8 days before now, but 6 days before the feed time
+
+    entries = "".join(f'<entry><id>{HOST}{n}</id><updated>{ago(h).isoformat()}</updated>'
+                      f'<link type="application/xml" href="{url}"/></entry>' for n, h in (("old", 24 * 8), ("new", 60)))
+    feed = f'<feed xmlns="http://www.w3.org/2005/Atom"><updated>{ago(48).isoformat()}</updated>{entries}</feed>'
+    with closing(SqliteManifest(w.root / "manifest.sqlite")) as manifest:
+        ctx = SimpleNamespace(spec=spec, manifest=manifest, raw=None, limit=None)
+        task = FetchTask(url=HOST + "feed.xml", meta={"resource_type": "feed"})
+        result = SimpleNamespace(outcome=FetchOutcome.ok, content=feed.encode())
+        assert list(JmaFeedCrawler().after_fetch(task, result, ctx)) == []  # the old entry is not fetched again
 
 
 # ---- 2. dropping a middle version does not age the newest one ------------------------------------
