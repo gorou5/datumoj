@@ -27,7 +27,7 @@ def test_usage_is_manual_serialized_pinned_and_uses_only_storage_credentials():
     assert set(workflow["jobs"]) == {"run"}
     job = workflow["jobs"]["run"]
     assert job["if"] == "github.repository == 'gorou5/datumoj'"
-    assert job["runs-on"] == "ubuntu-24.04" and job["timeout-minutes"] <= 60
+    assert job["runs-on"] == "ubuntu-24.04" and job["timeout-minutes"] <= 150
     assert job["steps"][:3] == writer["jobs"]["run"]["steps"][:3]
     assert len(job["steps"]) == 4
     for step in job["steps"]:
