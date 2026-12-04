@@ -144,9 +144,15 @@ def _add(target: dict, **values: int) -> None:
 
 
 def _lookback(spec: SourceSpec) -> timedelta | None:
-    """The JMA crawler's lookback window; None = it sets no cutoff (anything else than a positive int)."""
+    """The JMA crawler's lookback window; None = keep every entry record.
+
+    That is when the crawler sets no cutoff (anything else than a positive int), or when the source has
+    several feeds: each feed has its own cutoff, and an entry snapshot does not record which feed listed it.
+    """
     days = spec.scope.get("feed_lookback_days", 7)
-    return timedelta(days=days) if type(days) is int and days > 0 else None
+    feeds = spec.scope.get("feeds")
+    one_feed = isinstance(feeds, list) and len({str(feed) for feed in feeds}) == 1
+    return timedelta(days=days) if one_feed and type(days) is int and days > 0 else None
 
 
 def _entry_id(meta: str | None) -> str | None:

@@ -94,6 +94,19 @@ def test_entry_outside_the_lookback_window_is_not_protected(tmp_path):
     assert snapshot_ids(w.root) == {"snap-2"}  # ten days old: past the 7-day window, dropped as before
 
 
+def test_a_source_with_two_feeds_keeps_every_entry_record(tmp_path):
+    """CodeRabbit on #218: a stalled second feed has its own, older cutoff; entries do not say which feed."""
+    spec = make_spec("jp-jma", kind="jma_feed", allowed_hosts=["www.data.jma.go.jp"],
+                     scope={"feeds": [HOST + "a.xml", HOST + "b.xml"], "feed_lookback_days": 7,
+                            "index_retention_hours": 48})
+    w = World(tmp_path / "data", [spec])
+    url = HOST + "same.xml"
+    entry_doc(w, "jp-jma:old", "old body", url, 24 * 10, jma_meta("old", 24 * 10))
+    entry_doc(w, "jp-jma:new", "new body", url, 60, jma_meta("new", 60))
+    go(w)
+    assert snapshot_ids(w.root) == {"snap-1", "snap-2"}  # the one-feed case above drops snap-1
+
+
 def jma_meta(entry, feed_hours):
     return {"resource_type": "entry", "entry_id": HOST + entry, "feed_updated": ago(feed_hours).isoformat()}
 
