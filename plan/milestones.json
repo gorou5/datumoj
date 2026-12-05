@@ -1,6 +1,6 @@
 {
   "_说明": "plan/index.html 的“版本路线图”和“里程碑”两节由本文件渲染。由主对话在节点上更新，调度器派出的任务 agent 不改本文件。status 只有对应的 PR 已合并进 main 才能写 done（IVY 期间直接推送 main，pr 为 null）。规则见 CLAUDE.md 与 docs/PLAN.md 第 8.1 节。",
-  "updated": "2026-12-03",
+  "updated": "2026-12-05",
   "versions": [
     {
       "version": "0.1",
@@ -39,12 +39,12 @@
       "plan": "docs/plans/0.4-wisteria.md"
     },
     {
-      "version": "KATABAMI",
-      "codename": "片喰",
-      "status": "doing",
-      "label": "开发中（feature/katabami，并行小版本，aaronjin2023 认领）",
-      "summary": "R2 容量治理：只读盘点、写入前容量闸门、按来源保留期限、降到安全线以下。",
-      "tag": null,
+      "version": "0.5",
+      "codename": "KATABAMI（片喰）",
+      "status": "done",
+      "label": "已发布",
+      "summary": "R2 容量治理：只读盘点、写入前容量闸门、按来源保留期限、数据库保留与一次性 VACUUM。检查点 901 两步通过：真实 R2 从 7.92 GB 降到 6.86 GB，chunks.sqlite 从 2.70 GB 缩到 1.00 GB。按并行小版本规则发布时取号 0.5，tag 打在 main 上。",
+      "tag": "v0.5.0-katabami",
       "plan": "docs/plans/katabami-r2-capacity.md"
     }
   ],
@@ -292,7 +292,7 @@
       "acceptance": "docs/acceptance/v0.4.0-wisteria.md"
     },
     {
-      "version": "KATABAMI",
+      "version": "0.5",
       "id": "P1",
       "title": "计划合并",
       "status": "done",
@@ -303,7 +303,7 @@
       "acceptance": null
     },
     {
-      "version": "KATABAMI",
+      "version": "0.5",
       "id": "B1",
       "title": "第一批进 main（001/101/102/104/107）",
       "status": "done",
@@ -314,7 +314,7 @@
       "acceptance": null
     },
     {
-      "version": "KATABAMI",
+      "version": "0.5",
       "id": "B2",
       "title": "第二批进 main（103/106/109/110/111）",
       "status": "done",
@@ -325,7 +325,7 @@
       "acceptance": null
     },
     {
-      "version": "KATABAMI",
+      "version": "0.5",
       "id": "B3",
       "title": "收尾进 main（112/113）",
       "status": "done",
@@ -336,7 +336,7 @@
       "acceptance": null
     },
     {
-      "version": "KATABAMI",
+      "version": "0.5",
       "id": "C1",
       "title": "检查点 901 第一步进 main（105/108/114/601）",
       "status": "done",
@@ -344,6 +344,28 @@
       "tag": null,
       "pr": 194,
       "summary": "随 #194 于 2026-11-21 合并。离线验收通过：9 GB 下只标记发布、数据库上限（默认关闭）、周报容量一节，114 补上删除中途失败后的续删。11-17 真实清理已把 R2 从 8.36 GB 降到 6.56 GB；第二步（打开 R2_DB_RETENTION 真实验收）要等 KATABAMI-115 合并后由人做。",
+      "acceptance": "docs/acceptance/katabami.md"
+    },
+    {
+      "version": "0.5",
+      "id": "C2",
+      "title": "检查点 901 第二步：真实 R2 打开数据库保留",
+      "status": "done",
+      "date": "2026-12-05",
+      "tag": null,
+      "pr": 226,
+      "summary": "115 经 #218 合并后，R2_DB_RETENTION、R2_RAW_CLEANUP 都开为 on，跑两轮 cloud-run（第 98、99 代）：去掉过期快照与 jp-jma 过期索引，一次性 VACUUM 完成。桶 7.92 → 6.86 GB，当前代引用 3.97 → 2.26 GB。向量未删（3,242 行孤立）记为遗留。",
+      "acceptance": "docs/acceptance/katabami.md"
+    },
+    {
+      "version": "0.5",
+      "id": "完成",
+      "title": "KATABAMI 发布为 0.5",
+      "status": "done",
+      "date": "2026-12-05",
+      "tag": "v0.5.0-katabami",
+      "pr": 226,
+      "summary": "版本表经 #227 改为 0.5；验收记录随 #226 进 main，在其合并提交上打 tag。cloud-run 定时仍关闭。",
       "acceptance": "docs/acceptance/katabami.md"
     }
   ]
