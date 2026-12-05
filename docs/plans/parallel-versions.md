@@ -12,7 +12,7 @@
 
 | 代号 | 目标（一句话） | 计划 | 认领 | 状态 |
 | --- | --- | --- | --- | --- |
-| **KATABAMI（片喰）** | R2 容量治理：弄清 8 GB 花在哪里，把团队的 9 GB 规则变成代码里的硬闸门，降到安全线以下 | `docs/plans/katabami-r2-capacity.md` | aaronjin2023（#170） | 草案 |
+| **KATABAMI（片喰）** | R2 容量治理：弄清 8 GB 花在哪里，把团队的 9 GB 规则变成代码里的硬闸门，降到安全线以下 | `docs/plans/katabami-r2-capacity.md` | aaronjin2023（#170） | **已发布为 0.5**（2026-12-05，`v0.5.0-katabami`） |
 | **PAULOWNIA（桐）** | 法人实体解析试点：接入法人番号与 KKJ 采购公告，建实体关系层和第一个匹配基线 | `docs/plans/paulownia-entity-resolution.md` | 待认领 | 草案 |
 | **AOI（葵）** | 国际来源二：BIS、WHO GHO、UNICEF、FAOSTAT、联合国人口司，补上 0.4 缺口表里引用最多的来源 | `docs/plans/aoi-intl-sources-2.md` | 待认领 | 草案 |
 | **BELLFLOWER（桔梗）** | 注册层发布为数据集：把来源注册表和资源目录连同出处、许可发成公开数据集 | `docs/plans/bellflower-registry-dataset.md` | 待认领 | 草案 |

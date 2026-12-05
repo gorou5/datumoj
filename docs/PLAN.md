@@ -291,8 +291,8 @@ datumoj/
 | **0.1** | **IVY（蔦）** | 契约 → 法令链路 → 目录与统计 → AI 分析入口（第一阶段） | **已完成**（2026-10-21，tag `v0.1.0-ivy`），48 个任务，验收见 `docs/acceptance/` |
 | 0.2 | **TACHIBANA（橘）** | 日本扩面与持续运营：省厅和自治体政策网页与 PDF、BODIK、抓取监控、每周变化报告、存储适配层（为网络存储做准备）、注册层描述导出，并补上 IVY 遗留的检索缺口。KKJ 采购公告移出本版本（2026-10-22） | **开发完成**，已合并进 `main`（#15，2026-10-22），检查点 m1 已打 tag；H4 真实问答验收待做。计划见 `docs/plans/0.2-tachibana.md` |
 | 0.3 | **MAPLE（楓）** | 定时运行（2026-10-25 改为自有 NAS：NAS 跑全部流程，raw 和索引在 NAS 上的 S3 兼容存储、可重建、按来源设频率，即 ADR 0002 的实现；GitHub Actions 和 R2 的写法保留不启用；2026-10-30 再改：GitHub Actions 定时运行、状态存 R2、从零抓取，NAS 以后从 R2 取数据；一周试运行）；欧美来源（data.europa.eu、Eurostat、法国门户、Federal Register、世界银行 WDI；英德荷门户因 robots 禁止 API 移出，2026-10-26）；日本新来源（e-Stat API、国土数值信息、2024 经济普查、医疗开放数据、ABR 地址）；现有系统改名 Rikolto 并回归（2026-10-26 从 0.4 移来） | 计划见 `docs/plans/0.3-maple.md` |
-| 0.4 | **WISTERIA（藤）** | 新子系统 Eltiro（按外部项目注入的需求，匹配并提取资料库里的数据，带出处和许可闸门）；观测值按发布时间查询；试点所需的国际来源（IMF、OECD、ILO、UN COMTRADE、WTO） | 草案，计划见 `docs/plans/0.4-wisteria.md` |
-| 发布时定 | **KATABAMI（片喰）** | 并行小版本：R2 容量治理（盘点、容量闸门、按来源保留期限、降到安全线） | 草案，aaronjin2023 已认领（#170）。计划见 `docs/plans/katabami-r2-capacity.md` |
+| 0.4 | **WISTERIA（藤）** | 新子系统 Eltiro（按外部项目注入的需求，匹配并提取资料库里的数据，带出处和许可闸门）；观测值按发布时间查询；试点所需的国际来源（IMF、OECD、ILO、UN COMTRADE、WTO） | **已发布**（2026-12-03，tag `v0.4.0-wisteria`，#216），验收见 `docs/acceptance/v0.4.0-wisteria.md`。计划见 `docs/plans/0.4-wisteria.md` |
+| 0.5 | **KATABAMI（片喰）** | 并行小版本：R2 容量治理（盘点、容量闸门、按来源保留期限、降到安全线） | **已发布**（2026-12-05，tag `v0.5.0-katabami`），检查点 901 两步通过，验收见 `docs/acceptance/katabami.md`。计划见 `docs/plans/katabami-r2-capacity.md` |
 | 发布时定 | **PAULOWNIA（桐）** | 并行小版本：法人实体解析试点（法人番号、KKJ 采购公告、实体关系层、匹配基线与评测） | 草案，待认领。计划见 `docs/plans/paulownia-entity-resolution.md` |
 | 发布时定 | **AOI（葵）** | 并行小版本：国际来源二（BIS、WHO GHO、UNICEF、FAOSTAT、UN WPP） | 草案，待认领。计划见 `docs/plans/aoi-intl-sources-2.md` |
 | 发布时定 | **BELLFLOWER（桔梗）** | 并行小版本：来源注册层发布为数据集 | 草案，待认领。计划见 `docs/plans/bellflower-registry-dataset.md` |
