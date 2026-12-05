@@ -1,6 +1,6 @@
 {
   "_说明": "plan/index.html 的“版本路线图”和“里程碑”两节由本文件渲染。由主对话在节点上更新，调度器派出的任务 agent 不改本文件。status 只有对应的 PR 已合并进 main 才能写 done（IVY 期间直接推送 main，pr 为 null）。规则见 CLAUDE.md 与 docs/PLAN.md 第 8.1 节。",
-  "updated": "2026-12-05",
+  "updated": "2026-12-06",
   "versions": [
     {
       "version": "0.1",
@@ -163,23 +163,23 @@
       "version": "0.2",
       "id": "M2",
       "title": "BODIK、目录与检索、存储适配层",
-      "status": "doing",
-      "date": null,
-      "tag": "v0.2.0-tachibana-m2",
-      "pr": null,
-      "summary": "BODIK、e-Stat 表进目录、目录结果可还原、关键词门槛、存储适配层、注册层导出（集成任务 902）。自动化验收已通过，等人工验收和 tag。",
-      "acceptance": null
+      "status": "done",
+      "date": "2026-11-08",
+      "tag": null,
+      "pr": 129,
+      "summary": "BODIK、e-Stat 表进目录、目录结果可还原、关键词门槛、存储适配层、注册层导出（集成任务 902）。自动化验收已通过；BODIK 真实抓取在 0.2 发布验收里补做（#129），注册层导出和存储适配层只有离线验收。没有单独打检查点 tag。",
+      "acceptance": "docs/acceptance/v0.2.0-tachibana.md"
     },
     {
       "version": "0.2",
       "id": "M3",
       "title": "监控与变化报告",
-      "status": "doing",
-      "date": null,
-      "tag": "v0.2.0-tachibana-m3",
-      "pr": null,
-      "summary": "抓取监控、每周变化报告、全部评测门槛、MCP 实机问答（集成任务 903）。自动化验收已通过，等人工验收和 tag。",
-      "acceptance": null
+      "status": "done",
+      "date": "2026-11-08",
+      "tag": null,
+      "pr": 129,
+      "summary": "抓取监控、每周变化报告、全部评测门槛、MCP 实机问答（集成任务 903）。自动化验收已通过；人工验收并入 0.2 发布验收（#129），没有单独打检查点 tag。",
+      "acceptance": "docs/acceptance/v0.2.0-tachibana.md"
     },
     {
       "version": "0.2",
