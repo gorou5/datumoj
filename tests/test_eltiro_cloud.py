@@ -722,6 +722,84 @@ def test_without_skips_the_summary_lists_none(cloud, data, tmp_path):
     assert result["skipped_units"] == 0 and load(tmp_path)["skipped_units"] == {"total": 0, "units": []}
 
 
+def test_recorded_candidates_keep_every_identifier_dimension_and_the_rest_is_counted(cloud, data, tmp_path, monkeypatch):
+    # The whitelist hides nothing of what a confirmation list needs for the recorded sources ...
+    assert go(cloud, data, tmp_path, bindings=SAMPLE)["exit_status"] == 0
+    first = load(tmp_path)
+    candidates = [c for i in first["demands"][0]["indicators"] for c in i["candidates"]]
+    assert candidates and {c["omitted_dimensions"] for c in candidates} == {0}
+    assert any(c["fixed_dimensions"] for c in candidates)
+    assert [set(b) for b in first["demands"][0]["bindings"]] == [
+        {"demand", "indicator", "source_id", "indicator_code", "dimensions", "omitted_dimensions", "candidates_hit"}
+    ] * 5
+    # ... and with a narrower whitelist the same dimensions are only counted, in candidates and in the echoed list.
+    shutil.rmtree(tmp_path / "out")
+    monkeypatch.setattr(cloud, "SUMMARY_DIMENSIONS", frozenset({"ref_area"}))
+    assert go(cloud, data, tmp_path, bindings=SAMPLE)["exit_status"] == 0
+    second = load(tmp_path)
+    again = [c for i in second["demands"][0]["indicators"] for c in i["candidates"]]
+    assert [len(c["fixed_dimensions"]) + c["omitted_dimensions"] for c in again] == [
+        len(c["fixed_dimensions"]) for c in candidates]
+    assert all(set(c["fixed_dimensions"]) <= {"REF_AREA"} for c in again)
+    assert any(c["omitted_dimensions"] for c in again)
+    assert {b["omitted_dimensions"] for b in second["demands"][0]["bindings"]} == {0, 1}
+    assert all(b["dimensions"] == {} for b in second["demands"][0]["bindings"])
+
+
+def source_needles(cloud, root, source_id):
+    """The values the check collects for the candidate series of this source, from the stored data."""
+    from datumoj.rikolto.wiring import open_generation_views
+
+    with SQLiteMatchStore(root) as matches, open_generation_views(root) as views:
+        records = [r for r in matches.for_demand(GDP, 1, GENERATION) if r.series.source_id == source_id]
+        return cloud.summary_needles(views.observations, records)
+
+
+@pytest.mark.parametrize("source_id,code", [(IMF, "NGDPD"), ("intl-wdi", None)])
+def test_a_whitelisted_key_holding_a_candidate_value_fails_the_run_and_writes_nothing(
+        cloud, data, tmp_path, monkeypatch, capfd, source_id, code):
+    # Candidates are only listed here (nothing confirmed, nothing packaged, the run holds no value): the values can only
+    # come from the observation store. intl-wdi is a no_outflow source whose values never reach a package.
+    assert go(cloud, data, tmp_path)["exit_status"] == 0
+    shutil.rmtree(tmp_path / "out")
+    needles = source_needles(cloud, data, source_id)
+    if source_id == IMF:
+        # Independent of how the needles are chosen: the recorded IMF value of Japan 2020 (the other tests read it from the
+        # same generation) must be among those collected for the unconfirmed candidates.
+        assert "5189196607000" in needles and "5189196607000" in observation_texts(data)
+    value = "5189196607000" if source_id == IMF else max(needles, key=len)
+    assert len(value) >= 7
+    real, injected = cloud.candidate_view, []
+
+    def leaking(record, profile):
+        view = real(record, profile)
+        if record.series.source_id == source_id and (code is None or record.series.indicator_code == code):
+            view["fixed_dimensions"]["reporter"] = value  # a whitelisted key
+            injected.append(record.series.indicator_code)
+        return view
+
+    monkeypatch.setattr(cloud, "candidate_view", leaking)
+    result = go(cloud, data, tmp_path)
+    captured = capfd.readouterr()
+    assert injected
+    assert (result["exit_status"], result["error_code"], result["phase"]) == (1, "summary_has_observation_value", "artifacts")
+    assert not (tmp_path / "out").exists()
+    assert value not in json.dumps(result) + captured.out + captured.err
+    assert cloud.main([str(data), str(tmp_path / "other"), f"--demands={GDP}"]) == 1
+    assert not (tmp_path / "other").exists()
+
+
+def test_refresh_runs_the_same_check_before_writing(two_generations, cloud, tmp_path, monkeypatch):
+    def refuse(text, needles):
+        assert needles  # the candidates of the latest generation were scanned for
+        raise cloud.Failure("summary_has_observation_value")
+
+    monkeypatch.setattr(cloud, "check_summary", refuse)
+    result = refresh_go(cloud, tmp_path)
+    assert (result["exit_status"], result["error_code"]) == (1, "summary_has_observation_value"), result
+    assert not (tmp_path / "out").exists()
+
+
 def test_validation_failure_reports_fields_and_unit_without_input(cloud, data, tmp_path, monkeypatch):
     from types import SimpleNamespace
 
