@@ -619,9 +619,8 @@ def test_japan_monthly_earnings_and_trade_mirror_run_empty_and_say_why(runs):
 
 def test_license_gate_refuses_gdp_and_v07_as_a_whole_and_writes_nothing(m3, runs, packages):
     # Real levels: #002's lineage is WDI, OECD, Eurostat (all no_outflow); V07's is IMF (raw_ok) and Eurostat (no_outflow).
-    # check_rows stops at the first offending row, so only that row's source is named (m1's Finding: Eltiro license gate,
-    # diagnostics; fail-closed, so a reporting gap, not a leak).
-    assert packages[GDP] == ("refused", "no_outflow", (WDI,))
+    # check_rows collects the violations of all rows, so every no_outflow source of the lineage is named (sorted).
+    assert packages[GDP] == ("refused", "no_outflow", (EUROSTAT, "intl-oecd", WDI))
     assert packages[V07] == ("refused", "no_outflow", (EUROSTAT,))
     assert packages["outbox_unchanged"]  # the receipts of intake are the only outbox files
     assert not (m3["root"] / "consumer" / "outbox" / GDP).exists() and not (m3["root"] / "consumer" / "outbox" / V07).exists()

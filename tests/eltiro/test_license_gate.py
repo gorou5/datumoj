@@ -28,6 +28,13 @@ def test_gate_checks_all_inputs_and_allowlists_columns():
     with pytest.raises(LicenseGateError) as exc:
         check_rows(rows, citations, registry=sources({"intl-wdi": "raw_ok"}), demand=demand, consumer=config)
     assert exc.value.code == "no_outflow" and exc.value.sources == ("intl-imf-weo",)
+    # Several offending rows/sources are all reported, sorted by id, in one refusal.
+    many = [{"citation_id": f"m{i}", "symbol": "gdp"} for i in range(2)]
+    many_citations = [{"citation_id": f"m{i}", "citation": {"inputs": [
+        {**inputs[0], "source_id": source}]}} for i, source in enumerate(("intl-zeta", "intl-imf-weo"))]
+    with pytest.raises(LicenseGateError) as exc:
+        check_rows(many, many_citations, registry=sources({"intl-wdi": "raw_ok"}), demand=demand, consumer=config)
+    assert exc.value.code == "no_outflow" and exc.value.sources == ("intl-imf-weo", "intl-zeta")
 
 
 @pytest.mark.parametrize("kind", ["missing", "duplicate", "repeated_row"])

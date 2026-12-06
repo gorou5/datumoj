@@ -204,6 +204,11 @@ def test_package_command_success_and_safe_license_denial(cli):
     assert result.exit_code == 1
     assert json.loads(result.output) == {"code": "no_outflow", "sources": ["intl-wdi"]}
     assert "123456789" not in result.output and MARKER not in result.output
+    two = [{"source_id": s, "table_key": "gdp", "obs_id": "obs-0", "snapshot_sha256": "ab" * 32, "release_id": "R1"}
+           for s in ("intl-wdi", "intl-zeta")]  # intl-zeta has no source file: unknown license, refused as well
+    result = invoke("package", write_run(root, inputs=two, started="2026-01-02T00:00:00Z")["run_id"])
+    assert result.exit_code == 1
+    assert json.loads(result.output) == {"code": "no_outflow", "sources": ["intl-wdi", "intl-zeta"]}
     result = invoke("package", "PRIVATE CONTENT")
     assert result.exit_code == 1
     assert json.loads(result.output) == {"code": "package_failed", "sources": []}
