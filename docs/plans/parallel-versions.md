@@ -68,7 +68,7 @@
 | --- | --- | --- |
 | `sources/*.yaml` 注册表 schema | KATABAMI（保留期限字段）、PAULOWNIA、AOI（新来源） | 新来源只加新文件；KATABAMI 若要加字段，先做契约任务单独合并 |
 | `src/datumoj/rikolto/cloud.py`、`core/state.py`、`.github/workflows/cloud-*.yml` | KATABAMI、OAK、CHRYSANTHEMUM | KATABAMI 拥有（已发布为 0.5）；OAK 只加新的只读拉取命令和新文件；CHRYSANTHEMUM 只在 `core/state.py` 的 raw 保护里加"保留代次所需 raw"一类，只加不改 |
-| `src/datumoj/eltiro/`、`eval/eltiro/`、`.github/workflows/eltiro-run.yml` | CHRYSANTHEMUM、AOI | CHRYSANTHEMUM 拥有；AOI 只往 `eval/eltiro/` 加自己的评测题 |
+| `src/datumoj/eltiro/`、`eval/eltiro/`、`.github/workflows/eltiro-run.yml` | CHRYSANTHEMUM、AOI | CHRYSANTHEMUM 拥有；AOI 往 `eval/eltiro/` 加自己的评测题，加新来源时同步把来源 id 加进 `eval/eltiro/consumers-cloud.yaml` 的两个来源列表（`tests/test_eltiro_cloud.py` 要求它们与注册表一致），其他字段不改 |
 | `catalog/`（注册层描述导出） | BELLFLOWER、AOI、PAULOWNIA | BELLFLOWER 拥有导出格式；新来源只加自己的 JSON |
 | `crawlers/ckan.py` 等现有采集器 | PAULOWNIA（KKJ 不复用 CKAN） | 不改现有采集器，新写文件 |
 | R2 写入额度 | 全部 | 第 3.4 节；KATABAMI 完成前，其他版本的回填先只做统计 |

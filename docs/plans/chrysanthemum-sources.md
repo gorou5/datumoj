@@ -29,4 +29,4 @@
 
 ## 对任务的影响
 
-503 改为：在 `jp-estat-files` 加一个新的 `layout`（长表、按 種別/年/月/産業分類/規模/就業形態 筛选，支持 UTF-8 和 CP932），接上面两个 statInfId，各作为一个发布；不改 `jp-estat-api`。
+503 改为（两份全文各约 400 万单元格，超过 `tabular.MAX_CELLS` 的 100 万，要流式筛选，不改上限）：在 `jp-estat-files` 加一个新的 `layout`（长表、按 種別/年/月/産業分類/規模/就業形態 筛选，支持 UTF-8 和 CP932），接上面两个 statInfId，各作为一个发布；不改 `jp-estat-api`。
