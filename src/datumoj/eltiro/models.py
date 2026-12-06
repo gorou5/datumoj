@@ -339,20 +339,26 @@ def load_demand(path_or_bytes: str | Path | bytes) -> DemandSpec:
 # SDMX reserves TIME_PERIOD for the observation's own time coordinate (Eurostat keeps
 # it in dims). It locates a point inside a series; it never distinguishes two series.
 PERIOD_DIMENSION = "TIME_PERIOD"
+# Time coordinates a parser may also write into dims (WTO: ``year``). Like TIME_PERIOD they locate a point inside a
+# series, so they are dropped only when they equal the row's time_label.
+TIME_DIMENSIONS = (PERIOD_DIMENSION, "year")
+# Fields that travel in dims but are not identifiers: an amount (Comtrade cif/fob value) or a release marker
+# (Comtrade datasetChecksum). Dropped by key, so tables written before the parser stopped emitting them still map to
+# the same series.
+NON_IDENTITY_DIMENSIONS = ("cifvalue", "fobvalue", "datasetChecksum")
 # Bump when the rule below changes: profile cache fingerprints include it, so unchanged
 # tables are re-profiled instead of reusing identities built under an older rule.
-SERIES_IDENTITY_RULE = "series-identity/2"
+SERIES_IDENTITY_RULE = "series-identity/3"
 
 
 def series_dimensions(dims: dict[str, str], time_label: str) -> dict[str, str]:
-    """An observation's series-level dimensions: dims without its own TIME_PERIOD.
+    """An observation's series-level dimensions: dims without time coordinates and non-identity fields.
 
-    TIME_PERIOD is dropped only when it equals the row's time_label, so any other
+    A time dimension is dropped only when it equals the row's time_label, so any other
     value stays part of the identity and is never silently merged.
     """
-    if dims.get(PERIOD_DIMENSION) == time_label:
-        return {key: value for key, value in dims.items() if key != PERIOD_DIMENSION}
-    return dict(dims)
+    drop = {key for key in TIME_DIMENSIONS if dims.get(key) == time_label} | set(NON_IDENTITY_DIMENSIONS)
+    return {key: value for key, value in dims.items() if key not in drop}
 
 
 def series_dimension_count_sql(literal) -> str:
@@ -361,8 +367,11 @@ def series_dimension_count_sql(literal) -> str:
     ``literal`` is the caller's SQL string-literal quoting function. The executor's
     Python identity check still uses series_dimensions on every returned row.
     """
-    return (f"json_array_length(json_keys(dims)) - CASE WHEN "
-            f"json_extract_string(dims, {literal('/' + PERIOD_DIMENSION)}) = time_label THEN 1 ELSE 0 END")
+    time = " - ".join(f"CASE WHEN json_extract_string(dims, {literal('/' + key)}) = time_label THEN 1 ELSE 0 END"
+                      for key in TIME_DIMENSIONS)
+    other = " - ".join(f"CASE WHEN json_extract_string(dims, {literal('/' + key)}) IS NOT NULL THEN 1 ELSE 0 END"
+                       for key in NON_IDENTITY_DIMENSIONS)
+    return f"json_array_length(json_keys(dims)) - {time} - {other}"
 
 
 class SeriesIdentity(_Model):
