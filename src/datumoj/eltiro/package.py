@@ -34,6 +34,7 @@ from datumoj.eltiro.license_gate import (
     source_level,
 )
 from datumoj.eltiro.models import ConsumerConfig, DemandSpec, LicenseSummary, OutputManifest
+from datumoj.eltiro.notices import NOTICE_NAME, build_notice
 from datumoj.eltiro.runs import RunStore
 from datumoj.rikolto.core.models import Outflow
 
@@ -386,6 +387,9 @@ def package_run(run_id, *, data_root, registry, consumers, demands):
                 files = {name: _read(child, name) for name in os.listdir(child)}
                 if any(sha256(files[item.name]).hexdigest() != item.sha256 for item in manifest.files):
                     raise ValueError("existing delivery hash mismatch")
+                if any(item["name"] not in files or sha256(files[item["name"]]).hexdigest() != item["sha256"]
+                       for item in delivery.get("files", [])):
+                    raise ValueError("existing delivery hash mismatch")
                 existing = [{"citation_id": k, "citation": v.model_dump(mode="json")}
                             for k, v in manifest.citation_index.items()]
                 _, _, current = check_rows([{"citation_id": c["citation_id"]} for c in existing], existing,
@@ -443,10 +447,14 @@ def package_run(run_id, *, data_root, registry, consumers, demands):
         contents["manifest.json"] = _json(manifest.model_dump(mode="json"))
         contents["gaps.json"] = _json(merged_gaps)
         contents["diff.json"] = _json(difference)
+        contents[NOTICE_NAME] = build_notice(registry, summary.by_source)
         counts = {"row_count": len(rows), "file_count": len(contents) + 1,
                   "gap_count": len(merged_gaps["run"]) + sum(bool(i["gaps"]) for i in merged_gaps["report"])}
+        # DataFile (shared model) only admits parquet/csv names, so the notice is listed here.
         contents["delivery.json"] = _json({"consumer": consumer.id, "run_id": run_id,
-                                            "sequence": previous[0] + 1 if previous else 1, "counts": counts})
+                                            "sequence": previous[0] + 1 if previous else 1, "counts": counts,
+                                            "files": [{"name": NOTICE_NAME,
+                                                       "sha256": sha256(contents[NOTICE_NAME]).hexdigest()}]})
         _audit(root, run_id, {"status": "allowed", "license_summary": summary.model_dump(mode="json"),
                              "sanitizations": sanitizations})
         _publish(root, path.parent, run_id, contents)
