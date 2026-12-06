@@ -1,0 +1,101 @@
+# CHRYSANTHEMUM（菊）：0.4 遗留收尾
+
+> 草案 v1（2026-12-06）。并行小版本之一，规则见 `docs/plans/parallel-versions.md`。任务编号 `DATUMOJ-CHRYSANTHEMUM-<序号>`，分支 `feature/chrysanthemum`。认领：aaronjin2023。
+> 依据：`docs/acceptance/v0.4.0-wisteria.md` 第 5 节的遗留表，以及 `v0.4.0-wisteria-m3.md` 第 3 节。0.4 发布时这些问题原定"排进 0.5"，0.5 后来按并行规则给了 KATABAMI，所以单独立这个版本。下文的代码位置是 2026-12-06 在 `main`（6554516）上核对的。
+
+## 1. 一句话
+
+先堵住 Eltiro 摘要带出 no_outflow 数值的口子，再补齐 0.4 试点需求卡住的输出、单位、运算和数据缺口，让 4 个试点需求（#002、#003、#004、V07）在真实运行里都能走到"有结论"：交包，或者按许可明确拒绝。
+
+## 2. 现状（main 上核对）
+
+| 遗留 | 现状 | 位置 |
+|---|---|---|
+| 摘要带出数值（优先） | Comtrade 解析器把 `cifvalue`、`fobvalue`、`datasetChecksum` 写进维度，`year` 也在身份维度里；`series_dimensions()` 不过滤；云端摘要原样写 `fixed_dimensions`；现有"摘要不含数值"检查只比对 parquet 里的值，拦不住没进包的 no_outflow 候选 | `parsers/un_comtrade.py:144-161`、`eltiro/models.py:344-347`、`scripts/eltiro_cloud.py:118-123` |
+| 产物公开 | `eltiro-run` 把输出整个上传为 Actions 产物（公开仓库，登录即可下载）；没有挡住 #003 | `.github/workflows/eltiro-run.yml:77-83` |
+| 打包字段 | 输出只认标识、数值、单位、原文和 `year`；reporter、partner、flow、valuation、month 都报 `unsupported output field` | `eltiro/package.py:252-266` |
+| 署名 | 没有署名或许可通知的载体；WTO（ODbL）、IMF 的条款要求随数据附带 | `sources/intl-wto.yaml`、`intl-imf-weo.yaml` |
+| 闸门 | 碰到第一个违规就报错，只点名一个来源 | `eltiro/license_gate.py:62-73` |
+| 单位 | OECD 本币币种码不映射成 `XDC`，没有 `EUR` | `eltiro/units.py:5,13-24` |
+| 修订链 | `revision_diff` 按单个 `(source_id, table_key)` 取发布列表，代码一变就断链 | `eltiro/executor.py:195-196,328-331` |
+| 匹配 | 关键词匹配分不出流向、伙伴、主题；eu-data-europa、fr-data-gouv 噪声多 | `eltiro/matching.py`、`eval/eltiro/consumers-cloud.yaml` |
+| 评分 | 所有未拒绝的候选都算预测，precision 远低于门槛 | `eltiro/eval.py:154-155` |
+| refresh | raw 只保护每个来源 URL 的最新快照，旧代次的 raw 被清掉后 refresh 恢复不了 | `rikolto/core/state.py:495-531`、`scripts/eltiro_cloud.py:408-423` |
+| 数据 | 第 97 代没有 WTO 画像（原因没查）；IMF 当前版 GDP 缺（scope 看起来已覆盖，原因没查）；e-Stat 没有毎月勤労統計（`00450071` 不在 `stats_codes`） | `sources/intl-wto.yaml`、`intl-imf-weo.yaml`、`jp-estat-api.yaml` |
+
+## 3. 完成标准
+
+1. **不外流**：
+   - 摘要只写白名单里的维度键，并且整份摘要（json 和 md）不含任何来自观测值的数字。测试用 no_outflow 候选构造，确认旧代码会失败。
+   - Comtrade 的值和发布标记移出维度，`year` 移出身份。身份规则升版（`series-identity/3`），会触发重新画像。
+   - `eltiro-run` 的产物只在闸门通过时带包；摘要另走一道"不含数值"的检查，检查不过就不上传，运行标记失败。
+2. **输出**：
+   - 打包支持 reporter、partner、flow、valuation、month；
+   - 包里带署名和许可通知文件，内容来自注册表，WTO、IMF 的要求能落到文件里；
+   - 闸门一次列出全部违规来源。
+3. **单位与运算**：
+   - OECD 币种码等于该国本币时映射成 `XDC`，按国家判断；`EUR` 进对照表；
+   - `revision_diff` 能跨代码成链：链的身份由需求里声明的序列对应关系决定，不靠单个 `table_key`。
+4. **匹配与评分**：
+   - 评分只把确认的候选（或每个指标的第一名）算作预测；
+   - 云端可用来源去掉 eu-data-europa、fr-data-gouv 的噪声；
+   - 需求里声明流向、伙伴时，匹配按维度过滤。
+5. **数据**：
+   - WTO、IMF 当前版 GDP 查清原因并修好，在新一代上有画像；
+   - e-Stat 加上毎月勤労統計的选定表，先做来源核实（第 6 节 H1）。
+6. **refresh**：保留期内的每个代次，恢复所需的 raw 都不被清理删掉；给出 R2 增量估算。
+7. **真实验收**：从 `main` 跑 4 个试点需求，每个都要么交包、要么按许可拒绝并说明是哪些来源；任何产物里都没有 no_outflow 的数值。
+
+## 4. 不做
+
+- 不接新的国际来源（那是 AOI）；不接遥感、栅格。
+- 不改模型档位和路由；不训练模型。
+- 不重新定义许可等级；许可核实只做毎月勤労統計这一项。
+- 不追删已经外流的旧产物，它们已于 2026-12-03 删除。
+
+## 5. 拥有的目录
+
+- `src/datumoj/eltiro/`（本版本拥有）；
+- `scripts/eltiro_cloud.py`、`.github/workflows/eltiro-run.yml`；
+- `src/datumoj/rikolto/parsers/un_comtrade.py`、`crawlers/wto_bulk.py`、`sources/intl-wto.yaml`、`intl-imf-weo.yaml`、`jp-estat-api.yaml`；
+- `eval/eltiro/`；
+- 和其他版本交叉的地方：`rikolto/core/state.py` 的 raw 保护（KATABAMI 已发布，本版本改动只加不改，在 `parallel-versions.md` 第 4 节登记）。
+
+## 6. 任务草稿
+
+| 号 | 线 | 内容 | 依赖 | 审查 |
+| --- | --- | --- | --- | --- |
+| 101 | A | 摘要维度白名单加"摘要不含数值"检查；`eltiro-run` 在检查不过时不上传 | — | human |
+| 102 | A | Comtrade 的值、发布标记移出维度，`year` 移出身份；身份规则升到 `series-identity/3`；改锁定旧行为的测试 | 101 | other_family |
+| 201 | B | 打包支持 reporter、partner、flow、valuation、month | 102 | other_family |
+| 202 | B | 署名与许可通知文件，从注册表生成 | — | other_family |
+| 203 | B | 闸门收集全部违规后一次报出 | — | other_family |
+| 301 | C | 单位：按国家把本币码映射成 `XDC`；加 `EUR` | — | other_family |
+| 302 | C | `revision_diff` 跨代码成链 | — | other_family |
+| 401 | D | 评分口径：只算确认或第一名；更新评测报告 | — | other_family |
+| 402 | D | 匹配按需求声明的流向、伙伴过滤；云端可用来源去掉噪声源 | 102 | other_family |
+| 501 | E | 查 WTO 第 97 代没有画像的原因并修 | — | other_family |
+| 502 | E | 查 IMF 当前版 GDP 缺失的原因并修 | — | other_family |
+| 503 | E | e-Stat 加毎月勤労統計选定表 | H1 | other_family |
+| 601 | F | refresh：保留代次所需 raw 不被清理；R2 增量估算 | — | other_family |
+| 901 | 集成 | 离线检查点：全量测试，4 个需求离线回放全部有结论，摘要检查覆盖 | 全部 | human |
+| 902 | 集成 | 真实验收：从 `main` 跑 4 个需求（含 #003），核对摘要不含观测值、任何产物不含 no_outflow 来源的数值（闸门通过的包里允许有可外流来源的数值） | 901、H2 | human |
+
+101 优先，修好之前不对 #003 跑 `eltiro-run`。不同线的任务可以并行；同一线按依赖顺序。
+
+## 7. 人工步骤
+
+| 步骤 | 内容 | 谁 |
+| --- | --- | --- |
+| H1 | 毎月勤労統計来源核实：e-Stat 上的统计代码和选定表、覆盖期间（旧表只到 2015-11）、许可；写进 `docs/plans/chrysanthemum-sources.md` | 认领人 |
+| H2 | 离线验收通过后合进 `main`，按需要授权一次 `cloud-run`（产生新画像）和 `eltiro-run` | 项目负责人 |
+| H3 | 902 验收，抽查产物 | 认领人 |
+
+## 8. 风险
+
+| 风险 | 应对 |
+|---|---|
+| 身份规则升版让已有确认名单和 gold 失效 | 102 里写迁移：生成旧身份到新身份的对应表，`eval/eltiro/` 下的确认名单、gold 和绑定文件都按这张表改写，人工复核后才合并；对应不上的条目列出来，不静默丢弃 |
+| 摘要检查误判正常的年份、代码为数值 | 白名单维度的取值按类型判断（年份、ISO 码、分类码），检查只针对观测值和来自值字段的数字 |
+| refresh 保护更多 raw，R2 用量上升 | 601 先给估算。保留期内的代次一律保护，不留下"保留着却恢复不了"的代次；估算会越过 KATABAMI 的报告线时，由项目负责人决定缩短旧代次保留期或扩容，定下来之前 601 不合并 |
+| WTO、IMF 的原因是来源侧变化 | 501、502 先出排查结论；来源侧问题提 issue，不在本版硬修 |

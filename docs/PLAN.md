@@ -297,8 +297,9 @@ datumoj/
 | 发布时定 | **AOI（葵）** | 并行小版本：国际来源二（BIS、WHO GHO、UNICEF、FAOSTAT、UN WPP） | 草案，待认领。计划见 `docs/plans/aoi-intl-sources-2.md` |
 | 发布时定 | **BELLFLOWER（桔梗）** | 并行小版本：来源注册层发布为数据集 | 草案，待认领。计划见 `docs/plans/bellflower-registry-dataset.md` |
 | 发布时定 | **OAK（柏）** | 并行小版本：NAS 从 R2 增量拉取的下游副本 | 草案，待认领。计划见 `docs/plans/oak-nas-downstream.md` |
+| 发布时定 | **CHRYSANTHEMUM（菊）** | 并行小版本：0.4 遗留收尾（摘要不外流、打包字段与署名、单位与修订链、评分口径、WTO/IMF/毎月勤労統計数据缺口、refresh 所需 raw） | 草案，aaronjin2023 认领。计划见 `docs/plans/chrysanthemum-wisteria-followups.md` |
 
-其他候选代号：菊 Chrysanthemum。
+其他候选代号：无，新版本从没用过的家纹里挑。
 
 ### 8.3 IVY（0.1）内部的检查点
 

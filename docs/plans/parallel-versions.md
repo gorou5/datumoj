@@ -17,8 +17,9 @@
 | **AOI（葵）** | 国际来源二：BIS、WHO GHO、UNICEF、FAOSTAT、联合国人口司，补上 0.4 缺口表里引用最多的来源 | `docs/plans/aoi-intl-sources-2.md` | 待认领 | 草案 |
 | **BELLFLOWER（桔梗）** | 注册层发布为数据集：把来源注册表和资源目录连同出处、许可发成公开数据集 | `docs/plans/bellflower-registry-dataset.md` | 待认领 | 草案 |
 | **OAK（柏）** | NAS 下游：NAS 每天从 R2 增量拉取并校验，成为只读副本 | `docs/plans/oak-nas-downstream.md` | 待认领 | 草案 |
+| **CHRYSANTHEMUM（菊）** | 0.4 遗留收尾：堵住 Eltiro 摘要带出 no_outflow 数值的口子，补齐试点需求卡住的输出、单位、运算和数据缺口 | `docs/plans/chrysanthemum-wisteria-followups.md` | aaronjin2023 | 草案 |
 
-剩余候选代号：菊 Chrysanthemum。新增版本时从没用过的家纹里挑（`docs/PLAN.md` 第 8.1 节）。
+剩余候选代号：无。新增版本时从没用过的家纹里挑（`docs/PLAN.md` 第 8.1 节）。
 
 **认领方式：**在计划 PR、之后的认领 PR 或对应 issue 里留言"认领 <代号>"（三处都算），由主对话统一登记到"认领"一列；同一版本以最先登记的为准，随里程碑记录一起更新到 plan.datumoj.com。一个版本只由一个人（或一个小组）负责到底。
 
@@ -66,7 +67,8 @@
 | 文件或资源 | 涉及的版本 | 约定 |
 | --- | --- | --- |
 | `sources/*.yaml` 注册表 schema | KATABAMI（保留期限字段）、PAULOWNIA、AOI（新来源） | 新来源只加新文件；KATABAMI 若要加字段，先做契约任务单独合并 |
-| `src/datumoj/rikolto/cloud.py`、`core/state.py`、`.github/workflows/cloud-*.yml` | KATABAMI、OAK | KATABAMI 拥有；OAK 只加新的只读拉取命令和新文件 |
+| `src/datumoj/rikolto/cloud.py`、`core/state.py`、`.github/workflows/cloud-*.yml` | KATABAMI、OAK、CHRYSANTHEMUM | KATABAMI 拥有（已发布为 0.5）；OAK 只加新的只读拉取命令和新文件；CHRYSANTHEMUM 只在 `core/state.py` 的 raw 保护里加"保留代次所需 raw"一类，只加不改 |
+| `src/datumoj/eltiro/`、`eval/eltiro/`、`.github/workflows/eltiro-run.yml` | CHRYSANTHEMUM、AOI | CHRYSANTHEMUM 拥有；AOI 只往 `eval/eltiro/` 加自己的评测题 |
 | `catalog/`（注册层描述导出） | BELLFLOWER、AOI、PAULOWNIA | BELLFLOWER 拥有导出格式；新来源只加自己的 JSON |
 | `crawlers/ckan.py` 等现有采集器 | PAULOWNIA（KKJ 不复用 CKAN） | 不改现有采集器，新写文件 |
 | R2 写入额度 | 全部 | 第 3.4 节；KATABAMI 完成前，其他版本的回填先只做统计 |
