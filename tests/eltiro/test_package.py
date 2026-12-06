@@ -74,7 +74,7 @@ def test_raw_bundle_exact_decimal_manifest_provenance_and_idempotency(tmp_path):
     result = package.package_run(record["run_id"], **ctx)
     path = result["path"]
     assert path == tmp_path / "consumer/outbox/example-demand/v1" / record["run_id"]
-    assert result["row_count"] == 1 and result["file_count"] == 7 and result["gap_count"] == 1
+    assert result["row_count"] == 1 and result["file_count"] == 8 and result["gap_count"] == 1
     table = pq.read_table(path / "data.parquet")
     assert table.column_names == ["country", "year", "source", "gdp", "note", "citation_id"]
     assert table.to_pylist()[0]["note"] == MARKER + " NOTE"
