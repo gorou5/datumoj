@@ -21,7 +21,7 @@
 | 匹配 | 关键词匹配分不出流向、伙伴、主题；eu-data-europa、fr-data-gouv 噪声多 | `eltiro/matching.py`、`eval/eltiro/consumers-cloud.yaml` |
 | 评分 | 所有未拒绝的候选都算预测，precision 远低于门槛 | `eltiro/eval.py:154-155` |
 | refresh | raw 只保护每个来源 URL 的最新快照，旧代次的 raw 被清掉后 refresh 恢复不了 | `rikolto/core/state.py:495-531`、`scripts/eltiro_cloud.py:408-423` |
-| 数据 | 第 97 代没有 WTO 画像（原因没查）；IMF 当前版 GDP 缺（scope 看起来已覆盖，原因没查）；e-Stat 没有毎月勤労統計（`00450071` 不在 `stats_codes`） | `sources/intl-wto.yaml`、`intl-imf-weo.yaml`、`jp-estat-api.yaml` |
+| 数据 | 第 97 代没有 WTO 画像（原因没查）；IMF 当前版 GDP 缺（scope 看起来已覆盖，原因没查）；e-Stat 没有毎月勤労統計（`00450071` 不在 `stats_codes`；数据库表停在 2016 年，现行数据只在文件区，见 `chrysanthemum-sources.md`） | `sources/intl-wto.yaml`、`intl-imf-weo.yaml`、`jp-estat-api.yaml`、`jp-estat-files.yaml` |
 
 ## 3. 完成标准
 
@@ -42,7 +42,7 @@
    - 需求里声明流向、伙伴时，匹配按维度过滤。
 5. **数据**：
    - WTO、IMF 当前版 GDP 查清原因并修好，在新一代上有画像；
-   - e-Stat 加上毎月勤労統計的选定表，先做来源核实（第 6 节 H1）。
+   - 毎月勤労統計走 `jp-estat-files` 的累积 CSV 入库，先做来源核实（第 7 节 H1，`docs/plans/chrysanthemum-sources.md`）。
 6. **refresh**：保留期内的每个代次，恢复所需的 raw 都不被清理删掉；给出 R2 增量估算。
 7. **真实验收**：从 `main` 跑 4 个试点需求，每个都要么交包、要么按许可拒绝并说明是哪些来源；任何产物里都没有 no_outflow 的数值。
 
@@ -57,7 +57,7 @@
 
 - `src/datumoj/eltiro/`（本版本拥有）；
 - `scripts/eltiro_cloud.py`、`.github/workflows/eltiro-run.yml`；
-- `src/datumoj/rikolto/parsers/un_comtrade.py`、`crawlers/wto_bulk.py`、`sources/intl-wto.yaml`、`intl-imf-weo.yaml`、`jp-estat-api.yaml`；
+- `src/datumoj/rikolto/parsers/un_comtrade.py`、`crawlers/wto_bulk.py`、`sources/intl-wto.yaml`、`intl-imf-weo.yaml`、`jp-estat-files.yaml`，`crawlers/estat_files.py`、`parsers/estat_tables.py`；
 - `eval/eltiro/`；
 - 和其他版本交叉的地方：`rikolto/core/state.py` 的 raw 保护（KATABAMI 已发布，本版本改动只加不改，在 `parallel-versions.md` 第 4 节登记）。
 
@@ -76,7 +76,7 @@
 | 402 | D | 匹配按需求声明的流向、伙伴过滤；云端可用来源去掉噪声源 | 102 | other_family |
 | 501 | E | 查 WTO 第 97 代没有画像的原因并修 | — | other_family |
 | 502 | E | 查 IMF 当前版 GDP 缺失的原因并修 | — | other_family |
-| 503 | E | e-Stat 加毎月勤労統計选定表 | H1 | other_family |
+| 503 | E | `jp-estat-files` 加长表 layout，接毎月勤労統計累积 CSV（实数、调查产业计、现金给与总额，月次） | H1 | other_family |
 | 601 | F | refresh：保留代次所需 raw 不被清理；R2 增量估算 | — | other_family |
 | 901 | 集成 | 离线检查点：全量测试，4 个需求离线回放全部有结论，摘要检查覆盖 | 全部 | human |
 | 902 | 集成 | 真实验收：从 `main` 跑 4 个需求（含 #003），核对摘要不含观测值、任何产物不含 no_outflow 来源的数值（闸门通过的包里允许有可外流来源的数值） | 901、H2 | human |
@@ -87,7 +87,7 @@
 
 | 步骤 | 内容 | 谁 |
 | --- | --- | --- |
-| H1 | 毎月勤労統計来源核实：e-Stat 上的统计代码和选定表、覆盖期间（旧表只到 2015-11）、许可；写进 `docs/plans/chrysanthemum-sources.md` | 认领人 |
+| H1 | 毎月勤労統計来源核实，草案见 `docs/plans/chrysanthemum-sources.md`，项目负责人确认后 503 开工 | 认领人起草，项目负责人确认 |
 | H2 | 离线验收通过后合进 `main`，按需要授权一次 `cloud-run`（产生新画像）和 `eltiro-run` | 项目负责人 |
 | H3 | 902 验收，抽查产物 | 认领人 |
 
