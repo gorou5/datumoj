@@ -1,8 +1,9 @@
 """UN Comtrade v1 annual HS totals → observations, plus the getDA release marker.
 
 Only total rows are kept: cmdCode=TOTAL, partner2Code=0, customsCode=C00, motCode=0, flow X or M. Rows with
-reporter = partner (re-imports) are dropped. ``primaryValue`` is stored verbatim as the value (current USD);
-``cifvalue`` and ``fobvalue`` travel in ``dims`` as the source wrote them (omitted when the source says null).
+reporter = partner (re-imports) are dropped. ``primaryValue`` is stored verbatim as the value (current USD).
+``dims`` holds identifiers only: no amount (``cifvalue`` / ``fobvalue`` stay in the raw snapshot) and no release
+marker (``datasetChecksum``), and the year is the observation's time, not a dimension.
 The release identity comes only from the getDA record the crawler stored in the task meta
 (``<datasetCode>@<lastReleased>``); without a matching record it stays empty. No mirror gap is computed here.
 """
@@ -137,20 +138,20 @@ class UnComtradeParser(Parser):
                 continue
             year = _int(row, "period")
             classification = _text(row, "classificationCode")
-            value, cif, fob = (_number(row, k) for k in ("primaryValue", "cifvalue", "fobvalue"))
+            value = _number(row, "primaryValue")
+            for key in ("cifvalue", "fobvalue"):  # still validated, but never stored: they are amounts, not identity
+                _number(row, key)
             if not 1 <= year <= 9999:
                 raise ParseError(f"Comtrade period 无效：{year}")
 
+            # Identifiers only. The year is the observation's time (time_label), never a series dimension.
             dims = {
                 "reporter": str(reporter), "partner": str(partner), "partner2": str(partner2), "flow": flow,
-                "year": str(year), "cmd": cmd, "customs": customs, "mot": str(mot), "classification": classification,
+                "cmd": cmd, "customs": customs, "mot": str(mot), "classification": classification,
             }
-            series = [dims[k] for k in ("reporter", "partner", "partner2", "flow", "year", "cmd", "customs", "mot",
-                                        "classification")]
+            series = [dims[k] for k in ("reporter", "partner", "partner2", "flow")] + [
+                str(year), dims["cmd"], dims["customs"], dims["mot"], dims["classification"]]
             obs_id = "comtrade:" + sha256(json.dumps(series, separators=(",", ":")).encode()).hexdigest()
-            for key, amount in (("cifvalue", cif), ("fobvalue", fob)):
-                if amount is not None:
-                    dims[key] = str(amount)
             release = releases.get((year, classification))
             if release is None:
                 release_id = released_at = None
@@ -158,7 +159,6 @@ class UnComtradeParser(Parser):
             else:
                 release_id = f"{release['datasetCode']}@{release['lastReleased']}"
                 released_at = _released_on(str(release["lastReleased"]))
-                dims["datasetChecksum"] = str(release["datasetChecksum"])
 
             table = f"total_{reporter}_{partner}_{year}"
             dataset_key = f"{snapshot.source_id}:{table}"

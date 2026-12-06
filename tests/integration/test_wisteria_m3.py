@@ -345,15 +345,16 @@ def test_generation_holds_every_recorded_source_from_the_real_parsers(m3):
     for p in m3["profiles"]:
         by_source.setdefault(p.series.source_id, []).append(p)
     assert {source: len(items) for source, items in by_source.items()} == {
-        EUROSTAT: 7, COMTRADE: 24, IMF: 5, OECD: 4, WDI: 2, WTO: 20, ESTAT: 2}
+        EUROSTAT: 7, COMTRADE: 24, IMF: 5, OECD: 4, WDI: 2, WTO: 2, ESTAT: 2}
     # Comtrade: 3 country pairs in both directions x 2 years x 2 flows; the synthetic samples have no Japan-USA pair.
     pairs = {(p.series.fixed_dimensions["reporter"], p.series.fixed_dimensions["partner"]) for p in by_source[COMTRADE]}
     assert pairs == {(str(a), str(b)) for a, b in COMTRADE_FILES}
-    # WTO: ITS_MTV_AX / AM x ten years; the six reporters are the areas of each series (the reporter is not in the
+    # WTO: ITS_MTV_AX / AM; the ten years are the time of each series, not an identity dimension (series-identity/3), so
+    # there are two series, not twenty. The six reporters are the areas of each series (the reporter is not in the
     # series identity, the partner is the world: "000").
     assert {(p.series.indicator_code, p.series.fixed_dimensions["partner"]) for p in by_source[WTO]} == {
         ("ITS_MTV_AX", "000"), ("ITS_MTV_AM", "000")}
-    assert {p.series.fixed_dimensions["year"] for p in by_source[WTO]} == {str(y) for y in range(2015, 2025)}
+    assert all("year" not in p.series.fixed_dimensions for p in by_source[WTO])
     assert {tuple(p.areas) for p in by_source[WTO]} == {("156", "250", "276", "392", "410", "840")}
     assert {p.series.table_key for p in by_source[ESTAT]} == {POPULATION}
     # All of it is one generation, and every observation was read from recorded bytes (counts of the parsers).
@@ -379,13 +380,14 @@ def test_estat_samples_hold_no_wage_table(m3):
 def test_matching_is_deterministic_only_never_auto_binds_and_stays_under_max_k(m3):
     results = m3["results"]
     assert {demand_id: len(result.records) for demand_id, result in results.items()} == {
-        GDP: 66, V07: 37, V13: 2, MIRROR: 66}
+        GDP: 30, V07: 19, V13: 2, MIRROR: 30}
     for result in results.values():
         assert {r.tier for r in result.records} == {"deterministic"}
         assert not any(r.auto_bind for r in result.records)  # no demand text carries an official code
         assert not result.missing_evidence
-        # Not shown here: the MAX_K cut (907). The recorded samples never reach it (the largest group is 33 candidates,
-        # #003's exports_usd), so no record carries the cut note; only the real generation (R2) can exercise it.
+        # Not shown here: the MAX_K cut (907). The recorded samples never reach it (the largest group was 33 candidates,
+        # #003's exports_usd, before the year left the series identity; the groups only shrank since), so no record
+        # carries the cut note; only the real generation (R2) can exercise it.
         per_indicator = {}
         for r in result.records:
             per_indicator[r.indicator_key] = per_indicator.get(r.indicator_key, 0) + 1
@@ -433,13 +435,13 @@ def test_trade_mirror_candidates_findings(m3):
     pairs = {(r.series.fixed_dimensions["reporter"], r.series.fixed_dimensions["partner"]) for r in exports + imports}
     assert pairs == {(str(a), str(b)) for a, b in COMTRADE_FILES}
     assert ("392", "842") not in pairs and ("842", "392") not in pairs
-    # Finding (UN Comtrade parser 305 + `series_dimensions`): Eltiro takes every observation dimension except TIME_PERIOD
-    # as series identity (models.series_dimensions), and the Comtrade parser puts `fobvalue` (the value text) and
-    # `datasetChecksum` (the getDA release) into the dimensions. So the identity of a Comtrade series contains a value and a
-    # release marker; whether a revision then breaks the chain was not run here (only one release is recorded). The year is
-    # an identity dimension too (so is WTO's), hence one series per year: 24 Comtrade and 20 WTO series. The owners of 305
-    # and 306 decide whether the parsers or `series_dimensions` should keep such dimensions out of the identity.
-    assert all({"fobvalue", "datasetChecksum"} <= set(r.series.fixed_dimensions) for r in exports)
+    # Finding (UN Comtrade parser 305 + `series_dimensions`, fixed by series-identity/3): the parser used to put `fobvalue`
+    # (the value text) and `datasetChecksum` (the getDA release) into the dimensions, so the identity of a Comtrade series
+    # held a value and a release marker. Now the dimensions are identifiers only (no value field, no release marker, and
+    # the year is the time, not a dimension); the table key still carries the year, hence 24 Comtrade series, while WTO's
+    # ten years are one series per indicator (2, not 20).
+    assert not any({"fobvalue", "cifvalue", "datasetChecksum", "year"} & set(r.series.fixed_dimensions)
+                   for r in exports + imports)
     # Finding (deterministic matching): the keyword tier cannot tell flows or partners apart. WTO's import series
     # (ITS_MTV_AM, partner 000 = world) are proposed for exports_usd and its export series for imports_usd, the negative
     # examples ("全球伙伴合计", "美国对日本出口") match no profile text, and e-Stat population tables come along as noise.
@@ -454,12 +456,13 @@ def test_trade_mirror_candidates_findings(m3):
 
 def test_wto_trade_series_come_along_as_gdp_and_debt_candidates(m3):
     # Finding (deterministic matching, 0.5): the recorded WTO series (merchandise exports and imports, a trade topic) are
-    # proposed for the GDP and debt indicators too, the main reason precision is low for #002 and V07: 40 of #002's 66 and 20
-    # of V07's 37 candidates (V07 had 17 without WTO, as m1 asserts). I did not trace which keyword brings them in. A person
+    # proposed for the GDP and debt indicators too, the main reason precision is low for #002 and V07: 4 of #002's 30 and 2
+    # of V07's 19 candidates (V07 had 17 without WTO, as m1 asserts); before the year left the series identity they were
+    # one series per year: 40 of 66 and 20 of 37. I did not trace which keyword brings them in. A person
     # rejects them (the simulated one does, see the decisions test); no gold entry lists them.
     results = m3["results"]
     wto = {demand_id: [r for r in result.records if r.series.source_id == WTO] for demand_id, result in results.items()}
-    assert {demand_id: len(records) for demand_id, records in wto.items()} == {GDP: 40, V07: 20, V13: 0, MIRROR: 40}
+    assert {demand_id: len(records) for demand_id, records in wto.items()} == {GDP: 4, V07: 2, V13: 0, MIRROR: 4}
     assert {r.indicator_key for r in wto[GDP]} == {"gdp_usd", "gdp_lcu"}
     assert {r.indicator_key for r in wto[V07]} == {"debt_eur"}
     assert len(results[V07].records) - len(wto[V07]) == 17

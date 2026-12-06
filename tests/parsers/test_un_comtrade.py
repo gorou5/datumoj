@@ -113,23 +113,20 @@ def test_plugin_is_discovered():
     assert discover_parsers()[("un_comtrade", "*")] is UnComtradeParser
 
 
-def test_total_rows_keep_primary_cif_and_fob_verbatim():
+def test_total_rows_keep_only_primary_value_and_identifiers_in_dims():
     parsed = parse(sample(842, 156, 2023))
     assert not parsed.warnings
     by_flow = {o.dims["flow"]: o for o in parsed.observations}
     assert set(by_flow) == {"X", "M"}
     export, imports = by_flow["X"], by_flow["M"]
-    # Export: primaryValue = fobvalue, cifvalue is null in the source, so the key is absent (never 0).
+    # primaryValue is the value, verbatim; cif/fob stay in the raw snapshot and never enter dims (not identity).
     assert export.value == Decimal("4000000000.0") and str(export.value) == "4000000000.0"
-    assert "cifvalue" not in export.dims and export.dims["fobvalue"] == "4000000000.0"
-    # Import: primaryValue = cifvalue; both values are stored.
     assert imports.value == Decimal("5250000000.0")
-    assert (imports.dims["cifvalue"], imports.dims["fobvalue"]) == ("5250000000.0", "5000000000.0")
     for obs in parsed.observations:
-        assert obs.dims | {"cifvalue": "", "fobvalue": ""} == {
-            "reporter": "842", "partner": "156", "partner2": "0", "flow": obs.dims["flow"], "year": "2023",
-            "cmd": "TOTAL", "customs": "C00", "mot": "0", "classification": "H6", "cifvalue": "", "fobvalue": "",
-            "datasetChecksum": "100842",
+        # Identifiers only: no amount, no release marker, and the year is time_label rather than a dimension.
+        assert obs.dims == {
+            "reporter": "842", "partner": "156", "partner2": "0", "flow": obs.dims["flow"],
+            "cmd": "TOTAL", "customs": "C00", "mot": "0", "classification": "H6",
         }
         assert (obs.unit, obs.area_code, obs.time_label, obs.granularity) == ("USD", "842", "2023", TimeGranularity.year)
         assert (obs.time_start, obs.time_end) == (date(2023, 1, 1), date(2023, 12, 31))
@@ -149,7 +146,7 @@ def test_release_comes_from_the_getda_record_in_the_meta():
     revised = parse(sample(842, 156, 2023), releases=releases(842, 2023, revised=True))
     assert {(o.release_id, o.released_at) for o in revised.observations} == {
         ("2084220230120219@2024-06-01T00:00:00", date(2024, 6, 1))}
-    assert {o.dims["datasetChecksum"] for o in revised.observations} == {"999999"}
+    assert all("datasetChecksum" not in o.dims for o in revised.observations)
 
 
 def test_release_date_is_the_date_part_of_last_released_with_seven_fraction_digits():
@@ -225,7 +222,7 @@ def test_zero_is_kept_as_a_real_value():
     doc["data"][0]["primaryValue"] = 0
     doc["data"][0]["fobvalue"] = 0
     export = next(o for o in parse(sample(842, 156, 2023, data=_dump(doc))).observations if o.dims["flow"] == "X")
-    assert export.value == 0 and export.note is None and export.dims["fobvalue"] == "0"
+    assert export.value == 0 and export.note is None and "fobvalue" not in export.dims
 
 
 def test_the_merged_two_year_sample_splits_into_one_table_per_year():

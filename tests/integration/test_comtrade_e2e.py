@@ -121,13 +121,13 @@ def test_query_citation_and_getda_releases(tmp_path, monkeypatch):
         assert old.snapshot_sha256 != new.snapshot_sha256
         assert old.resource_url == new.resource_url == data_url(842, 156, 2023)
         assert key not in old.resource_url + new.resource_url
-        # The import side carries cif and fob next to primaryValue (= cif); the export side has no cif.
+        # dims hold identifiers only: no cif/fob amount, no datasetChecksum, and the year is time_label, not a dimension.
         dims = {flow: json.loads(deps.observations.query_readonly(
             f"SELECT dims FROM observations WHERE area_code='842' AND time_label='2023' AND indicator_code='{flow}'",
             generation_token=token).rows[0][0]) for flow in ("X", "M")}
-        assert (dims["M"]["cifvalue"], dims["M"]["fobvalue"]) == ("5250000000.0", "5000000000.0")
-        assert "cifvalue" not in dims["X"] and dims["X"]["fobvalue"] == "4100000000.0"
-        assert dims["X"]["datasetChecksum"] == "999999" and dims["M"]["datasetChecksum"] == "999999"
+        for flow in ("X", "M"):
+            assert dims[flow] == {"reporter": "842", "partner": "156", "partner2": "0", "flow": flow, "cmd": "TOTAL",
+                                  "customs": "C00", "mot": "0", "classification": "H6"}
         releases = deps.observations.list_releases(
             generation_token=token, source_id=SPEC.id, table_key="total_842_156_2023")
         assert [(e.release_key, e.released_at.isoformat()) for e in releases] == [
