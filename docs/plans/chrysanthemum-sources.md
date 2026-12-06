@@ -1,6 +1,6 @@
 # CHRYSANTHEMUM 来源核实：毎月勤労統計調査（H1）
 
-> 草案（2026-12-06），等项目负责人确认。格式按 `docs/plans/parallel-versions.md` 第 3.5 节。只核实一个来源：e-Stat 上的毎月勤労統計調査（全国调查），供 #004 japan-monthly-earnings-revisions 使用。参考包 `docs/references/jp-estat-maikin/`（2026-10-30）的观察本次复核过。
+> 2026-12-06 起草，同日由项目负责人确认。格式按 `docs/plans/parallel-versions.md` 第 3.5 节。只核实一个来源：e-Stat 上的毎月勤労統計調査（全国调查），供 #004 japan-monthly-earnings-revisions 使用。参考包 `docs/references/jp-estat-maikin/`（2026-10-30）的观察本次复核过。
 
 ## 毎月勤労統計調査（全国调查，政府统计代码 00450071）
 
