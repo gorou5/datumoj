@@ -355,9 +355,9 @@ def _eltiro_step():
                 if s.get("name", "").startswith("Run Eltiro"))
 
 
-def _run_eltiro(tmp_path, demands, bindings=None, mode=None):
+def _run_eltiro(tmp_path, demands, bindings=None, mode=None, status=0):
     uv = tmp_path / "uv"
-    uv.write_text(f"#!{sys.executable}\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n")
+    uv.write_text(f"#!{sys.executable}\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\nsys.exit({status})\n")
     uv.chmod(0o755)
     env = {**{k: v for k, v in os.environ.items() if k != "MODE"},
            "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"], "RUNNER_TEMP": str(tmp_path),
@@ -412,6 +412,26 @@ def test_eltiro_run_uploads_only_the_output_directory_for_seven_days():
     assert upload["with"]["path"] == "${{ runner.temp }}/eltiro-output"
     assert upload["with"]["retention-days"] == 7 and upload["with"]["if-no-files-found"] == "error"
     assert "eltiro-data" not in str(upload)
+
+
+def test_eltiro_run_uploads_only_when_the_script_step_before_it_succeeded():
+    # A failed summary check ends the script with exit status 1 and no output directory: the upload step must not run.
+    steps = load(WORKFLOWS / "eltiro-run.yml")["jobs"]["run"]["steps"]
+    command, upload = _eltiro_step(), steps[-1]
+    assert steps.index(upload) == steps.index(command) + 1
+    assert upload["if"] == "success()"
+    for step in (command, upload):
+        assert "continue-on-error" not in step
+    text = (WORKFLOWS / "eltiro-run.yml").read_text()
+    assert not [word for word in ("always()", "failure()", "cancelled()", "|| true", "||true") if word in text]
+    last = [line.strip() for line in command["run"].splitlines() if line.strip()][-1]
+    assert last.startswith("uv run --frozen python scripts/eltiro_cloud.py") and "|" not in last and "&&" not in last
+
+
+def test_eltiro_run_step_fails_when_the_script_fails(tmp_path):
+    response = _run_eltiro(tmp_path, "three-gdp-reconciliation", status=1)
+    assert response.returncode == 1
+    assert _run_eltiro(tmp_path, "three-gdp-reconciliation", status=0).returncode == 0
 
 
 @pytest.mark.parametrize("demands,bindings,extra", [
