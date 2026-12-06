@@ -160,12 +160,9 @@ def test_confirmation_list_confirms_runs_and_the_gate_refuses_without_output(clo
         IMF, "intl-oecd", "intl-wdi"}
     assert all(s["non_null"] <= s["rows"] for s in run["series"])
     gate = demand["license_gate"]
-    # #002's lineage has two no_outflow sources: the whole package is refused, nothing is copied out. The gate names only
-    # the source of the first offending row (m1 finding, license_gate.check_rows). Which row is first depends on the order
-    # of the bound series, which WISTERIA-814 changed (unit ranking: WDI's US dollar series no longer ties with OECD's,
-    # which used to come first). The gate named a single source before as well; it is WDI now. OECD's rows are still in
-    # the run and in the lineage below (that assertion is unchanged).
-    assert gate["status"] == "refused" and gate["code"] == "no_outflow" and gate["sources"] == ["intl-wdi"]
+    # #002's lineage has two no_outflow sources: the whole package is refused, nothing is copied out. The gate collects
+    # the violations of all rows and names both sources.
+    assert gate["status"] == "refused" and gate["code"] == "no_outflow" and gate["sources"] == ["intl-oecd", "intl-wdi"]
     assert gate["lineage"] == {IMF: "raw_ok", "intl-oecd": "no_outflow", "intl-wdi": "no_outflow"}
     assert "package" not in gate
     assert not (data / "consumer/outbox" / GDP).exists()

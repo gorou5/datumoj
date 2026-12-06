@@ -890,21 +890,15 @@ def test_license_gate_refuses_the_whole_gdp_package_naming_the_no_outflow_source
         _package(pilot, gdp_run, pilot["real_registry"])
     # Lineage of the run: IMF (raw_ok), OECD and WDI (no_outflow). The refusal names exactly the no_outflow ones.
     assert _lineage(gdp_run) == {IMF, "intl-oecd", "intl-wdi"}
-    # Finding (see the next test): `check_rows` raises at the first offending row, so only that row's no_outflow source
-    # is named (license_gate.check_rows raises inside its row loop), never the raw_ok IMF and not the other no_outflow
-    # source. Which row is first depends on the order of the bound series, which the executor takes in match order and
-    # 814 changed (unit ranking: WDI's US dollar series no longer ties with OECD's, which used to come first; OECD's
-    # local-currency series is bound too). WDI is the one named now (before: OECD); I did not trace the row order
-    # further than that, the observed result is what is asserted.
-    assert (error.value.code, error.value.sources) == ("no_outflow", ("intl-wdi",))
+    # `check_rows` collects the violations of all rows before refusing, so every no_outflow source is named (sorted),
+    # never the raw_ok IMF.
+    assert (error.value.code, error.value.sources) == ("no_outflow", ("intl-oecd", "intl-wdi"))
     # Nothing was written: no data file and no partial bundle (receipts of intake are the only outbox files).
     assert sorted((root / "consumer" / "outbox").rglob("*")) == before
 
 
 def test_license_gate_names_each_no_outflow_source_of_the_gdp_lineage(pilot, gdp_run):
-    # Finding (Eltiro license gate, diagnostics): `check_rows` stops at the first row that has a no_outflow source, so
-    # the whole-package refusal above names only that row's sources, not every no_outflow source of the lineage.
-    # It is fail-closed (nothing is written), so this is a reporting gap, not a leak. Checking the rows of one source at
+    # The whole-package refusal above names every no_outflow source of the lineage. Checking the rows of one source at
     # a time shows each source's own level under the real registry.
     root = pilot["root"]
     _, rows, citations, _ = gdp_run

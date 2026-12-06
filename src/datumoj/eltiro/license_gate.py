@@ -50,30 +50,43 @@ def check_rows(rows, citations, *, registry, demand, consumer, audit=None):
             raise LicenseGateError("invalid_lineage")
         indexed[key] = item["citation"]
     clean, index, levels = [], {}, {}
+    # (code, source) pairs of every violating row; the first code seen is reported with all its sources.
+    violations = []
     for row in rows:
         key = row["citation_id"]
-        if key in index or key not in indexed:
-            raise LicenseGateError("invalid_lineage")
         try:
-            citation = CitationEntry.model_validate(indexed[key])
-        except ValueError:
-            raise LicenseGateError("invalid_lineage") from None
+            if key in index or key not in indexed:
+                raise LicenseGateError("invalid_lineage")
+            try:
+                citation = CitationEntry.model_validate(indexed[key])
+            except ValueError:
+                raise LicenseGateError("invalid_lineage") from None
+        except LicenseGateError:
+            # An earlier license violation keeps priority, as when the gate stopped at the first one.
+            if violations:
+                break
+            raise
         row_levels = {obs.source_id: source_level(registry, obs.source_id) for obs in citation.inputs}
         levels.update(row_levels)
         forbidden = [s for s, level in row_levels.items() if level == Outflow.no_outflow]
-        if forbidden:
-            raise LicenseGateError("no_outflow", forbidden)
         unauthorized = set(row_levels) - set(consumer.allowed_sources)
-        if unauthorized:
-            raise LicenseGateError("source_forbidden", unauthorized)
         level = max(row_levels.values(), key=_RANK.__getitem__)
-        if level not in demand.accept_outflow:
-            raise LicenseGateError("demand_outflow_forbidden", row_levels)
-        if level not in consumer.accept_outflow:
-            raise LicenseGateError("consumer_outflow_forbidden", row_levels)
-        if any(row.get(column) is not None and (
+        code = None
+        if forbidden:
+            code, bad = "no_outflow", forbidden
+        elif unauthorized:
+            code, bad = "source_forbidden", unauthorized
+        elif level not in demand.accept_outflow:
+            code, bad = "demand_outflow_forbidden", row_levels
+        elif level not in consumer.accept_outflow:
+            code, bad = "consumer_outflow_forbidden", row_levels
+        elif any(row.get(column) is not None and (
                 not isinstance(row[column], Decimal) or not row[column].is_finite()) for column in NUMBERS):
-            raise LicenseGateError("invalid_numeric_type", row_levels)
+            code, bad = "invalid_numeric_type", row_levels
+        if code:
+            violations.extend((code, s) for s in bad)
+            index[key] = citation
+            continue
         columns = IDENTIFIERS + NUMBERS + UNITS + (RAW_TEXT if level == Outflow.raw_ok else ())
         selected = {column: row.get(column) for column in columns if column in row}
         unit = selected.get("unit")
@@ -85,6 +98,9 @@ def check_rows(rows, citations, *, registry, demand, consumer, audit=None):
                 audit.append({"citation_id": key, "column": "unit", "code": "invalid_unit"})
         clean.append(selected)
         index[key] = citation
+    if violations:
+        first = violations[0][0]
+        raise LicenseGateError(first, {s for c, s in violations if c == first})
     summary = LicenseSummary(outflow=max(levels.values(), key=_RANK.__getitem__) if levels else Outflow.no_outflow,
                              by_source=dict(sorted(levels.items())))
     return clean, index, summary
