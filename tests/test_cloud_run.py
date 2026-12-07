@@ -38,7 +38,9 @@ class LocalFetcher:
     """Minimal test HttpFetcher: all URLs come from pytest-httpserver."""
 
     def fetch(self, url, etag=None, last_modified=None, **kwargs):
-        response = httpx.get(url, trust_env=False)
+        # No wall-clock timeout: httpx's 5 s default turned a stalled server thread
+        # on a loaded machine into a failed source and a short seed (CHRYSANTHEMUM-602).
+        response = httpx.get(url, trust_env=False, timeout=None)
         ok = response.status_code == 200
         return FetchResult(url=url, fetched_at=datetime.now(UTC), http_status=response.status_code,
                            outcome=FetchOutcome.ok if ok else FetchOutcome.http_error,
