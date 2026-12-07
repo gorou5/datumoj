@@ -7,15 +7,18 @@ snapshot of a table as its current rows and that must be the newest release.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Iterable
 from urllib.parse import urlencode
 
-from datumoj.rikolto.core.contracts import CrawlContext, Crawler, FetchTask
+from datumoj.rikolto.core.contracts import CrawlContext, Crawler, FetchResult, FetchTask
+from datumoj.rikolto.core.models import FetchOutcome
 from datumoj.rikolto.parsers.imf_sdmx import AGENCY, DATAFLOW, parse_key
 
 ACCEPT = "application/vnd.sdmx.data+csv;version=1.0.0"
 _YEAR = re.compile(r"[0-9]{4}")
+log = logging.getLogger(__name__)
 
 
 def _age(flow: str) -> tuple[int, int]:
@@ -60,3 +63,12 @@ class ImfSdmxCrawler(Crawler):
             for entry in series for flow in sorted(flows, key=_age)
         ]
         return tasks[:ctx.limit]
+
+    def after_fetch(self, task: FetchTask, result: FetchResult, ctx: CrawlContext) -> Iterable[FetchTask]:
+        # The run report only counts outcomes; blocked_by_robots alone cannot tell an unreadable
+        # robots.txt (HTTP 502) from a real Disallow rule. Visible from `rikolto crawl`; `rikolto
+        # cloud run` silences logging, so there read the snapshot's error in the manifest.
+        if result.outcome not in (FetchOutcome.ok, FetchOutcome.not_modified):
+            log.warning("IMF WEO 抓取失败：dataflow=%s key=%s outcome=%s error=%r",
+                        task.meta["dataflow"], task.meta["key"], result.outcome.value, result.error)
+        return ()
