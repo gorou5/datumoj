@@ -1,7 +1,8 @@
 """UN Comtrade parser on the synthetic samples (tests/fixtures/comtrade; no real Comtrade data is committed).
 
-The sample files cover 2022–2023 in one response; ``data_bytes`` cuts them to one year, the way the crawler asks
-(one reporter-partner-year per request). ``release_bytes`` rewrites the one-year getDA samples to another year.
+The sample files cover 2022–2023 in one response, the way the crawler asks (all years of a reporter-partner pair
+per request); ``data_bytes`` keeps the rows of the years it is given. ``release_bytes`` rewrites the one-year getDA
+samples to another year.
 """
 
 from __future__ import annotations
@@ -29,8 +30,9 @@ def release_url(reporter, year):
     return f"{BASE}public/v1/getDA/C/A/HS?reporterCode={reporter}&period={year}"
 
 
-def data_url(reporter, partner, year):
-    return (f"{BASE}data/v1/get/C/A/HS?reporterCode={reporter}&partnerCode={partner}&period={year}"
+def data_url(reporter, partner, *years):
+    period = ",".join(map(str, years))
+    return (f"{BASE}data/v1/get/C/A/HS?reporterCode={reporter}&partnerCode={partner}&period={period}"
             "&flowCode=X,M&cmdCode=TOTAL&partner2Code=0&customsCode=C00&motCode=0")
 
 
@@ -43,15 +45,15 @@ def _dump(doc):
     return json.dumps(doc, indent=1).encode()
 
 
-def data_doc(reporter, partner, year):
-    """The synthetic response of one reporter-partner-year: the rows of that period only."""
+def data_doc(reporter, partner, *years):
+    """The synthetic response of one reporter-partner pair: the rows of those periods only."""
     doc = _doc(f"data_{reporter}_{partner}_2022-2023.json")
-    doc["data"] = [row for row in doc["data"] if row["period"] == str(year)]
+    doc["data"] = [row for row in doc["data"] if row["period"] in {str(year) for year in years}]
     return doc
 
 
-def data_bytes(reporter, partner, year):
-    return _dump(data_doc(reporter, partner, year))
+def data_bytes(reporter, partner, *years):
+    return _dump(data_doc(reporter, partner, *years))
 
 
 def release_doc(reporter, year, *, revised=False):
@@ -131,13 +133,13 @@ def test_total_rows_keep_only_primary_value_and_identifiers_in_dims():
         assert (obs.unit, obs.area_code, obs.time_label, obs.granularity) == ("USD", "842", "2023", TimeGranularity.year)
         assert (obs.time_start, obs.time_end) == (date(2023, 1, 1), date(2023, 12, 31))
         assert (obs.source_id, obs.table_key, obs.dataset_key) == (
-            "intl-comtrade", "total_842_156_2023", "intl-comtrade:total_842_156_2023")
+            "intl-comtrade", "total_842_156", "intl-comtrade:total_842_156")
         assert obs.note is None
     assert (export.indicator, export.indicator_code, imports.indicator, imports.indicator_code) == (
         "Exports", "X", "Imports", "M")
     assert [o.locator for o in parsed.observations] == ["row=1", "row=2"]
     dataset, = parsed.datasets
-    assert dataset.extras == {"reporter": 842, "partner": 156, "year": 2023, "cmdCode": "TOTAL"}
+    assert dataset.extras == {"reporter": 842, "partner": 156, "cmdCode": "TOTAL"}
 
 
 def test_release_comes_from_the_getda_record_in_the_meta():
@@ -225,14 +227,14 @@ def test_zero_is_kept_as_a_real_value():
     assert export.value == 0 and export.note is None and "fobvalue" not in export.dims
 
 
-def test_the_merged_two_year_sample_splits_into_one_table_per_year():
+def test_the_merged_two_year_sample_is_one_table_for_the_pair():
     item = sample(842, 156, 2023, data=(FIXTURES / "data_842_156_2022-2023.json").read_bytes())
     parsed = parse(item)
     assert len(parsed.observations) == 4
-    assert {o.table_key for o in parsed.observations} == {"total_842_156_2022", "total_842_156_2023"}
+    assert {o.table_key for o in parsed.observations} == {"total_842_156"}
     # 2022 has no getDA record in this meta, so only 2023 carries a release.
     assert {o.time_label: o.release_id for o in parsed.observations} == {"2022": None, "2023": RELEASE_842_2023}
-    assert len(parsed.datasets) == 2
+    assert len(parsed.datasets) == 1
 
 
 def test_getda_snapshot_only_marks_the_release():

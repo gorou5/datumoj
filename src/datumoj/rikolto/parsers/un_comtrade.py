@@ -160,7 +160,9 @@ class UnComtradeParser(Parser):
                 release_id = f"{release['datasetCode']}@{release['lastReleased']}"
                 released_at = _released_on(str(release["lastReleased"]))
 
-            table = f"total_{reporter}_{partner}_{year}"
+            # No year here: the table key is part of the series identity. One data response holds every year of the
+            # pair (see the crawler), which matters because writing a table replaces it.
+            table = f"total_{reporter}_{partner}"
             dataset_key = f"{snapshot.source_id}:{table}"
             obs = Observation(
                 obs_id=obs_id, source_id=snapshot.source_id, dataset_key=dataset_key, table_key=table,
@@ -176,9 +178,9 @@ class UnComtradeParser(Parser):
             observations[obs_id, release_id] = obs
             datasets[dataset_key] = Dataset(
                 dataset_key=dataset_key, source_id=snapshot.source_id, kind="stat_dataset", publisher="UN Comtrade",
-                title=f"UN Comtrade 货物贸易合计：报告方 {reporter}，伙伴 {partner}，{year}",
+                title=f"UN Comtrade 货物贸易合计：报告方 {reporter}，伙伴 {partner}",
                 url=snapshot.resource_url, snapshot_sha256=snapshot.sha256,
-                extras={"reporter": reporter, "partner": partner, "year": year, "cmdCode": "TOTAL"},
+                extras={"reporter": reporter, "partner": partner, "cmdCode": "TOTAL"},
             )
 
         warnings = []

@@ -1,6 +1,6 @@
 """Offline UN Comtrade plugin → real stores → query_sql/cite → getDA releases. Synthetic samples only.
 
-Responses are the synthetic samples of tests/fixtures/comtrade, cut to one year per request (see
+Responses are the synthetic samples of tests/fixtures/comtrade, both years in one response per pair (see
 tests/parsers/test_un_comtrade.py). ReplayTransport rejects any URL that is not registered and records every
 request's headers with the key value masked, so the key is visible as a header but never as a value.
 """
@@ -24,6 +24,7 @@ from tests.crawlers.test_un_comtrade import KEY_ENV, KEY_HEADER, PARTNER, REPORT
 from tests.parsers.test_un_comtrade import RELEASE_842_2023, data_bytes, data_url, release_bytes, release_url
 
 ROBOTS = "https://comtradeapi.un.org/robots.txt"
+RELEASE_842_2022 = "208422022012021@2024-03-01T00:00:00"
 REVISED_842_2023 = "2084220230120219@2024-06-01T00:00:00"
 EXPORT_842 = ("SELECT source_id, table_key, obs_id, snapshot_sha256, release_id, value FROM observations "
               "WHERE area_code='842' AND time_label='2023' AND indicator_code='{flow}'")
@@ -46,7 +47,7 @@ def test_query_citation_and_getda_releases(tmp_path, monkeypatch):
     for reporter in REPORTERS:
         for year in YEARS:
             files[release_url(reporter, year)] = release_bytes(reporter, year)
-            files[data_url(reporter, PARTNER[reporter], year)] = data_bytes(reporter, PARTNER[reporter], year)
+        files[data_url(reporter, PARTNER[reporter], *YEARS)] = data_bytes(reporter, PARTNER[reporter], *YEARS)
     routes = {ROBOTS: Recorded(None, status=404)}
     numbers = count(1)
 
@@ -108,9 +109,10 @@ def test_query_citation_and_getda_releases(tmp_path, monkeypatch):
         # The United States re-releases 2023 and the numbers move: one data request, a new release.
         clock[0] += timedelta(days=7)
         publish(release_url(842, 2023), release_bytes(842, 2023, revised=True))
-        publish(data_url(842, 156, 2023), data_bytes(842, 156, 2023).replace(b"4000000000.0", b"4100000000.0"))
+        # Only the 2023 export row holds this amount.
+        publish(data_url(842, 156, *YEARS), data_bytes(842, 156, *YEARS).replace(b"4000000000.0", b"4100000000.0"))
         requests = crawl_and_parse()
-        assert [u for u in requests if "/data/" in u] == [data_url(842, 156, 2023)]
+        assert [u for u in requests if "/data/" in u] == [data_url(842, 156, *YEARS)]
         manager.push()
         token = deps.observations.pin_generation()
 
@@ -119,7 +121,7 @@ def test_query_citation_and_getda_releases(tmp_path, monkeypatch):
         new = one_row(deps.tools.query_sql(EXPORT_842.format(flow="X"), generation_token=token),
                       Decimal("4100000000.0"), REVISED_842_2023)
         assert old.snapshot_sha256 != new.snapshot_sha256
-        assert old.resource_url == new.resource_url == data_url(842, 156, 2023)
+        assert old.resource_url == new.resource_url == data_url(842, 156, *YEARS)
         assert key not in old.resource_url + new.resource_url
         # dims hold identifiers only: no cif/fob amount, no datasetChecksum, and the year is time_label, not a dimension.
         dims = {flow: json.loads(deps.observations.query_readonly(
@@ -129,9 +131,11 @@ def test_query_citation_and_getda_releases(tmp_path, monkeypatch):
             assert dims[flow] == {"reporter": "842", "partner": "156", "partner2": "0", "flow": flow, "cmd": "TOTAL",
                                   "customs": "C00", "mot": "0", "classification": "H6"}
         releases = deps.observations.list_releases(
-            generation_token=token, source_id=SPEC.id, table_key="total_842_156_2023")
+            generation_token=token, source_id=SPEC.id, table_key="total_842_156")
+        # One table for all years: the 2022 release is listed too (re-read with the revision, so it sorts after the
+        # first 2023 release of the same day). The 2023 chain is the original followed by the revision.
         assert [(e.release_key, e.released_at.isoformat()) for e in releases] == [
-            (RELEASE_842_2023, "2024-03-01"), (REVISED_842_2023, "2024-06-01")]
+            (RELEASE_842_2023, "2024-03-01"), (RELEASE_842_2022, "2024-03-01"), (REVISED_842_2023, "2024-06-01")]
         assert "Comtrade" in str(deps.catalog.search("Comtrade"))
     finally:
         for name in ("manifest", "chunks", "keyword", "catalog", "change_log"):
