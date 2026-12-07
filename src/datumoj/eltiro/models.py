@@ -155,6 +155,16 @@ class Examples(_Model):
     negative: Annotated[list[Text], Field(max_length=MAX_ITEMS)] = Field(default_factory=list)
 
 
+class ChainMember(_Model):
+    source_id: Source
+    table_key: Label
+    indicator_code: Label | None = None
+
+
+# Series that are one and the same across releases (the code or table changed); revision_diff runs over all of them.
+RevisionChain = Annotated[list[ChainMember], Field(min_length=2, max_length=MAX_ITEMS)]
+
+
 class Indicator(_Model):
     key: Symbol
     concept: Text
@@ -165,6 +175,17 @@ class Indicator(_Model):
         list[Literal["source", "release", "survey", "unit", "methodology"]], Field(max_length=5),
     ] = Field(default_factory=list)
     examples: Examples = Field(default_factory=Examples)
+    # Left out of dumps when empty: registered demand content and match cache keys of other demands do not change.
+    revision_chains: Annotated[list[RevisionChain], Field(max_length=MAX_ITEMS)] = Field(
+        default_factory=list, exclude_if=lambda chains: not chains,
+    )
+
+    @model_validator(mode="after")
+    def _chain_members(self) -> Indicator:
+        members = [member for chain in self.revision_chains for member in chain]
+        if len(set(members)) != len(members):
+            raise ValueError("duplicate revision chain member")
+        return self
 
 
 class Alignment(_Model):

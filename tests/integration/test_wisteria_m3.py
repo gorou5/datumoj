@@ -591,8 +591,8 @@ def test_greek_run_orders_the_seven_imf_releases_and_keeps_the_eurostat_values(r
     # The only gaps: 2000 has no previous year (never filled with zero).
     assert {(g["symbol"], g["reason"], g["period"]) for g in gaps} == {
         ("debt_change", "incomplete_window", "2000-01-01"), ("stock_flow_adjustment", "missing_input", "2000-01-01")}
-    # Finding (Eltiro, design; same as m1): an indicator cannot bind two series as one revision chain, so revision_delta
-    # restarts at the code change (GGB_NGDP -> GGXCNL_NGDP) instead of running from 2009-04.
+    # Same as m1: the V07 demand declares no `revision_chains`, so revision_delta restarts at the code change
+    # (GGB_NGDP -> GGXCNL_NGDP) instead of running from 2009-04.
     delta = {r["release_id"]: r["value"] for r in rows if r["symbol"] == "revision_delta" and r["source"] == IMF
              and r["period"].year == 2009}
     assert delta["WEO-2009-APR"] == 0 and delta["WEO-2010-APR"] == 0
