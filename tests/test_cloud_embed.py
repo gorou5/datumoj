@@ -28,7 +28,9 @@ def seed(world, *, many=False):
 
         world.overrides["parsers"] = {("fake", "text/plain"): ManyChunks}
     result, root = invoke(world, "initial", "--max-embed", "0")
-    assert result["vector_pending"] == (120 if many else 6)
+    assert result["vector_pending"] == (120 if many else 6), json.dumps({key: result.get(key) for key in (
+        "status", "reason", "due", "budget_exhausted", "sources", "failed_sources", "source_health",
+    )})
     return root
 
 
