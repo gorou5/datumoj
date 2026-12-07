@@ -21,9 +21,9 @@ What m3 CAN show:
 - The score of the matcher (candidates as proposed) and of the person's decisions is reported, never gated (0.4).
 
 What m3 can NOT show (details and the owner of each fix are in results/DATUMOJ-WISTERIA-904/summary.md):
-- No output package is delivered at all: #002 and V07 are refused by the real licenses; #003 and #004 cannot be packaged
-  because the package step does not support their output fields (reporter, partner, valuation, month). So differences
-  (diff.json), a delivered gap report, and the WTO attribution / ODbL notice in a real package are not shown.
+- No package with data is delivered: #002 and V07 are refused by the real licenses; #003 and #004 are packaged
+  (CHRYSANTHEMUM-201 added reporter, partner, valuation, month) but their runs are empty. So differences between data
+  (diff.json) and the WTO attribution / ODbL notice in a real package are not shown.
 - #003's mirror difference is empty: the samples hold no Japan-USA Comtrade pair, and nothing is confirmed for it.
 - DEVIATION from "all samples in one generation": the two census CSVs (48,350 series each) are parsed but not written into
   the generation. A first run that wrote them had not finished after 20 minutes (which step is slow was not located), one
@@ -625,7 +625,8 @@ def test_license_gate_refuses_gdp_and_v07_as_a_whole_and_writes_nothing(m3, runs
     # check_rows collects the violations of all rows, so every no_outflow source of the lineage is named (sorted).
     assert packages[GDP] == ("refused", "no_outflow", (EUROSTAT, "intl-oecd", WDI))
     assert packages[V07] == ("refused", "no_outflow", (EUROSTAT,))
-    assert packages["outbox_unchanged"]  # the receipts of intake are the only outbox files
+    # Besides intake's receipts, only the two empty runs (#003, #004) have outbox directories.
+    assert {p.name for p in (m3["root"] / "consumer" / "outbox").iterdir() if p.is_dir()} == {V13, MIRROR}
     assert not (m3["root"] / "consumer" / "outbox" / GDP).exists() and not (m3["root"] / "consumer" / "outbox" / V07).exists()
     for demand_id in (GDP, V07):
         audit = json.loads((m3["root"] / "eltiro" / "runs" / f'{runs[demand_id][0]["run_id"]}.package-audit.json').read_bytes())
@@ -654,24 +655,24 @@ def test_gate_passes_the_raw_ok_rows_of_v07_and_refuses_its_no_outflow_rows(m3, 
             assert (error.value.code, error.value.sources) == ("no_outflow", (EUROSTAT,))
 
 
-def test_trade_mirror_and_v13_cannot_be_packaged_whatever_the_license(m3, runs, packages):
-    # Finding (Eltiro package step, 805): `_data_table` accepts only the identifier, number, unit and raw-text columns of the
-    # license gate plus the demand's own symbols and `year`. #003 asks for reporter, partner and valuation, #004 for month,
-    # so `package_run` raises ValueError("unsupported output field") for them even with an empty run, before any license
-    # check of data (there is none to check) and before the audit file is written. Fix: Eltiro's package step (and the
-    # executor's rows) should support these fields; until then neither demand can be delivered, with or without data.
+def test_trade_mirror_and_v13_empty_runs_are_packaged(m3, runs, packages):
+    # CHRYSANTHEMUM-201: the package step supports #003's reporter, partner and valuation and #004's month, so their empty
+    # runs are delivered as packages with every requested column and no rows.
     for demand_id in (V13, MIRROR):
-        assert packages[demand_id] == ("error", "unsupported output field")
+        assert packages[demand_id][0] == "delivered" and packages[demand_id][1]["row_count"] == 0
     symbols = {}
     for demand_id in (V13, MIRROR):
         demand = yaml.safe_load((DEMANDS / f"{demand_id}.yaml").read_text(encoding="utf-8"))
         known = {i["key"] for i in demand["indicators"]} | {o["id"] for o in demand.get("operations", [])} | {"year"}
         symbols[demand_id] = [f for f in demand["output"]["fields"]
                               if f not in known and f not in IDENTIFIERS + NUMBERS + UNITS + RAW_TEXT]
-    assert symbols == {V13: ["month"], MIRROR: ["reporter", "partner", "valuation"]}
-    assert packages["outbox_unchanged"]
+        table = pq.read_table(packages[demand_id][1]["path"] / "data.parquet")
+        assert table.column_names == demand["output"]["fields"]
+    assert symbols == {V13: [], MIRROR: []}
+    assert not packages["outbox_unchanged"]
     for demand_id in (V13, MIRROR):
-        assert not (m3["root"] / "eltiro" / "runs" / f'{runs[demand_id][0]["run_id"]}.package-audit.json').exists()
+        audit = json.loads((m3["root"] / "eltiro" / "runs" / f'{runs[demand_id][0]["run_id"]}.package-audit.json').read_bytes())
+        assert audit["status"] == "allowed"
 
 
 def test_wto_attribution_and_odbl_notice_have_no_place_in_the_output_package(m3):
@@ -681,7 +682,7 @@ def test_wto_attribution_and_odbl_notice_have_no_place_in_the_output_package(m3)
     # Finding (Eltiro output schema, 805/806): ... but nothing in Eltiro carries it into a package. The manifest and the
     # citation entries have no attribution, notice or license-text field (models forbid extra fields), and the gate keeps
     # only the level per source (`license_summary.by_source`). No WTO package can be shown here anyway (#003 has no
-    # confirmed series and cannot be packaged, see above). Fix: add a notice carrier to OutputManifest / package step and
+    # confirmed series, so its package is empty). Fix: add a notice carrier to OutputManifest / package step and
     # fill it from the registry's attribution; owner: Eltiro package.
     fields = set(OutputManifest.model_fields)
     assert fields == {"demand_id", "demand_version", "generation", "generation_token", "run_at", "models",
