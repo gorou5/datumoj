@@ -1,4 +1,4 @@
-"""UN Comtrade crawler: getDA first, one data request per reporter-partner-year, key only in the request header."""
+"""UN Comtrade crawler: getDA first, one data request per reporter-partner (all years), key only in the header."""
 
 from __future__ import annotations
 
@@ -53,18 +53,17 @@ def api_key(monkeypatch):
 
 
 def expected_requests(skip=()):
-    """Every getDA is followed by the data request(s) it triggered (follow-up tasks go first)."""
+    """Each reporter's getDA checks, then one data request for all years (none if no year of it is listed)."""
     urls = []
     for reporter in REPORTERS:
-        for year in YEARS:
-            urls.append(release_url(reporter, year))
-            if (reporter, year) not in skip:
-                urls.append(data_url(reporter, PARTNER[reporter], year))
+        urls += [release_url(reporter, year) for year in YEARS]
+        if any((reporter, year) not in skip for year in YEARS):
+            urls.append(data_url(reporter, PARTNER[reporter], *YEARS))
     return urls
 
 
 def routes(*, revised=(), empty=(), data_status=None):
-    """revised / empty: (reporter, year) whose getDA moved / lists nothing; data_status: {(reporter, year): status}."""
+    """revised / empty: (reporter, year) whose getDA moved / lists nothing; data_status: {reporter: status}."""
     out = {}
     for reporter in REPORTERS:
         for year in YEARS:
@@ -73,9 +72,9 @@ def routes(*, revised=(), empty=(), data_status=None):
             else:
                 release = release_bytes(reporter, year, revised=(reporter, year) in revised)
             out[release_url(reporter, year)] = FakeResponse(200, release)
-            status = (data_status or {}).get((reporter, year), 200)
-            out[data_url(reporter, PARTNER[reporter], year)] = FakeResponse(
-                status, data_bytes(reporter, PARTNER[reporter], year) if status == 200 else b"")
+        status = (data_status or {}).get(reporter, 200)
+        out[data_url(reporter, PARTNER[reporter], *YEARS)] = FakeResponse(
+            status, data_bytes(reporter, PARTNER[reporter], *YEARS) if status == 200 else b"")
     return out
 
 
@@ -113,17 +112,17 @@ def test_requests_follow_the_scope_on_the_official_host():
     assert fetcher.requests == expected_requests()
     assert all(urlsplit(url).hostname == "comtradeapi.un.org" for url in fetcher.requests)
     assert not any("preview" in url or "comtradeplus" in url for url in fetcher.requests)
-    assert [s.task.meta["request_type"] for s in steps] == ["release", "data"] * 12
+    assert [s.task.meta["request_type"] for s in steps] == ["release", "release", "data"] * 6
     data = [s.task for s in steps if s.task.meta["request_type"] == "data"]
-    assert len(data) == 12 and all(not t.headers for t in data)
+    assert len(data) == 6 and all(not t.headers for t in data)
     for url in (t.url for t in data):
         assert "/data/v1/get/C/A/HS?" in url
         assert url.endswith("flowCode=X,M&cmdCode=TOTAL&partner2Code=0&customsCode=C00&motCode=0")
     first = data[0]
-    assert first.meta["reporter"] == 842 and first.meta["partner"] == 156 and first.meta["year"] == 2022
+    assert first.meta["reporter"] == 842 and first.meta["partner"] == 156 and first.meta["years"] == [2022, 2023]
     assert first.meta["releases"] == [{
-        "period": 2022, "classificationCode": "H6", "datasetCode": 208422022012021, "datasetChecksum": 100842,
-        "lastReleased": "2024-03-01T00:00:00"}]
+        "period": year, "classificationCode": "H6", "datasetCode": code, "datasetChecksum": 100842,
+        "lastReleased": "2024-03-01T00:00:00"} for year, code in ((2022, 208422022012021), (2023, 208422023012021))]
 
 
 def test_comtrade_codes_are_used_not_m49():
@@ -149,14 +148,14 @@ def test_unchanged_checksum_sends_no_data_request():
     assert all(s.task.meta["request_type"] == "release" for s in steps)
 
 
-def test_changed_checksum_fetches_only_that_reporter_year_and_is_then_settled():
+def test_changed_checksum_of_one_year_fetches_all_years_of_that_reporter_only_and_is_then_settled():
     manifest, raw = FakeManifest(), FakeRawStore()
     run(manifest, raw, routes())
     moved = routes(revised={(842, 2023)})
     fetcher, steps = run(manifest, raw, moved, now=LATER)
-    assert [u for u in fetcher.requests if "/data/" in u] == [data_url(842, 156, 2023)]
+    assert [u for u in fetcher.requests if "/data/" in u] == [data_url(842, 156, 2022, 2023)]
     data, = (s for s in steps if s.task.meta["request_type"] == "data")
-    assert data.task.meta["releases"][0]["datasetChecksum"] == 999999
+    assert [r["datasetChecksum"] for r in data.task.meta["releases"]] == [100842, 999999]
     # The new checksum is stored with that data snapshot, so the next run compares against it.
     fetcher, _ = run(manifest, raw, moved, now=LATER + timedelta(days=7))
     assert not [u for u in fetcher.requests if "/data/" in u]
@@ -164,24 +163,31 @@ def test_changed_checksum_fetches_only_that_reporter_year_and_is_then_settled():
 
 def test_a_failed_data_fetch_is_retried_although_getda_is_unchanged():
     manifest, raw = FakeManifest(), FakeRawStore()
-    _, steps = run(manifest, raw, routes(data_status={(251, 2022): 503}))
-    assert [s.result.outcome for s in steps if s.task.url == data_url(251, 276, 2022)] == [FetchOutcome.http_error]
+    _, steps = run(manifest, raw, routes(data_status={251: 503}))
+    assert [s.result.outcome for s in steps if s.task.url == data_url(251, 276, *YEARS)] == [FetchOutcome.http_error]
     fetcher, _ = run(manifest, raw, routes(), now=LATER)
-    assert [u for u in fetcher.requests if "/data/" in u] == [data_url(251, 276, 2022)]
+    assert [u for u in fetcher.requests if "/data/" in u] == [data_url(251, 276, *YEARS)]
 
 
-def test_a_year_that_getda_does_not_list_sends_no_data_request_and_is_not_a_failure():
-    skip = {(842, 2023), (392, 2022)}
+def test_years_that_getda_does_not_list_never_shorten_the_period_and_are_not_a_failure():
+    skip = {(842, 2023), (392, 2022), (410, 2022), (410, 2023)}
     fetcher, steps = run(FakeManifest(), FakeRawStore(), routes(empty=skip))
-    assert fetcher.requests == expected_requests(skip)
+    assert fetcher.requests == expected_requests(skip)  # 410 has no year listed at all: no data request
     assert all(s.result.outcome is FetchOutcome.ok for s in steps)
+    listed = {s.task.meta["reporter"]: [r["period"] for r in s.task.meta["releases"]]
+              for s in steps if s.task.meta["request_type"] == "data"}
+    assert listed[842] == [2022] and listed[392] == [2023] and 410 not in listed
 
 
-def test_a_failed_getda_does_not_schedule_its_data():
-    responses = routes() | {release_url(156, 2023): FakeResponse(503)}
-    fetcher, _ = run(FakeManifest(), FakeRawStore(), responses)
-    assert data_url(156, 842, 2023) not in fetcher.requests
-    assert data_url(156, 842, 2022) in fetcher.requests and data_url(410, 392, 2023) in fetcher.requests
+@pytest.mark.parametrize("failed", YEARS)
+def test_a_failed_getda_of_any_year_holds_back_that_reporter_until_the_next_run(failed):
+    manifest, raw = FakeManifest(), FakeRawStore()
+    responses = routes() | {release_url(156, failed): FakeResponse(503)}
+    fetcher, _ = run(manifest, raw, responses)
+    assert not [u for u in fetcher.requests if "/data/" in u and "reporterCode=156&" in u]
+    assert data_url(410, 392, *YEARS) in fetcher.requests
+    fetcher, _ = run(manifest, raw, routes(), now=LATER)
+    assert [u for u in fetcher.requests if "/data/" in u] == [data_url(156, 842, *YEARS)]
 
 
 def test_limit_applies_to_planned_getda_tasks():
@@ -265,7 +271,7 @@ def test_key_goes_in_the_request_header_only(api_key):
     # Nothing that is stored or reported contains the key.
     stored = [repr(s) for s in manifest.snapshots_for(SPEC.id)]
     stored += [repr(manifest.snapshot_meta(s.snapshot_id)) for s in manifest.snapshots_for(SPEC.id)]
-    assert len(stored) == 48 and not any(api_key in text for text in stored) and api_key not in repr(report)
+    assert len(stored) == 36 and not any(api_key in text for text in stored) and api_key not in repr(report)
 
 
 def test_a_401_from_the_server_is_a_recorded_failure_not_a_preview_fallback():
@@ -330,8 +336,8 @@ def test_registered_source_plans_getda_for_every_reporter_and_year_within_max_fi
     assert {t.meta["reporter"] for t in tasks} == set(REPORTERS)
     assert {t.meta["year"] for t in tasks} == set(range(2015, 2025))
     assert all(t.url.startswith(f"{BASE}public/v1/getDA/C/A/HS?reporterCode=") for t in tasks)
-    data = sum(len(t.meta["partners"]) for t in tasks)
-    assert data == 80 and len(tasks) + data <= REAL.max_files  # Japan and the United States have two partners each
+    data = sum(len(others) for others in {t.meta["reporter"]: t.meta["partners"] for t in tasks}.values())
+    assert data == 8 and len(tasks) + data <= REAL.max_files  # Japan and the United States have two partners each
 
 
 def test_japan_us_pair_requests_both_reporters_for_every_year_of_demand_003():
@@ -342,13 +348,14 @@ def test_japan_us_pair_requests_both_reporters_for_every_year_of_demand_003():
     for reporter, partner in ((392, 842), (842, 392)):
         for year in years:
             responses[release_url(reporter, year)] = FakeResponse(200, release_bytes(reporter, year))
-            # No Japan-US data sample: the crawler only stores a data body, it never reads it.
-            responses[data_url(reporter, partner, year)] = FakeResponse(200, b"{}")
+        # No Japan-US data sample: the crawler only stores a data body, it never reads it.
+        responses[data_url(reporter, partner, *years)] = FakeResponse(200, b"{}")
     fetcher, _ = run(FakeManifest(), FakeRawStore(), responses, spec=spec)
     assert fetcher.requests == [
-        url for reporter, partner in ((392, 842), (842, 392)) for year in years
-        for url in (release_url(reporter, year), data_url(reporter, partner, year))]
-    assert ("https://comtradeapi.un.org/data/v1/get/C/A/HS?reporterCode=392&partnerCode=842&period=2018"
+        url for reporter, partner in ((392, 842), (842, 392))
+        for url in (*(release_url(reporter, year) for year in years), data_url(reporter, partner, *years))]
+    assert ("https://comtradeapi.un.org/data/v1/get/C/A/HS?reporterCode=392&partnerCode=842"
+            "&period=2018,2019,2020,2021,2022,2023"
             "&flowCode=X,M&cmdCode=TOTAL&partner2Code=0&customsCode=C00&motCode=0") in fetcher.requests
     # With the whole registered scope both directions are planned next to the older partners.
     partners = {t.meta["reporter"]: t.meta["partners"] for t in UnComtradeCrawler().plan(context(REAL))}

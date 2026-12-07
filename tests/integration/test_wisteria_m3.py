@@ -345,8 +345,8 @@ def test_generation_holds_every_recorded_source_from_the_real_parsers(m3):
     for p in m3["profiles"]:
         by_source.setdefault(p.series.source_id, []).append(p)
     assert {source: len(items) for source, items in by_source.items()} == {
-        EUROSTAT: 7, COMTRADE: 24, IMF: 5, OECD: 4, WDI: 2, WTO: 2, ESTAT: 2}
-    # Comtrade: 3 country pairs in both directions x 2 years x 2 flows; the synthetic samples have no Japan-USA pair.
+        EUROSTAT: 7, COMTRADE: 12, IMF: 5, OECD: 4, WDI: 2, WTO: 2, ESTAT: 2}
+    # Comtrade: 3 country pairs in both directions x 2 flows (both years in each); no Japan-USA pair in the samples.
     pairs = {(p.series.fixed_dimensions["reporter"], p.series.fixed_dimensions["partner"]) for p in by_source[COMTRADE]}
     assert pairs == {(str(a), str(b)) for a, b in COMTRADE_FILES}
     # WTO: ITS_MTV_AX / AM; the ten years are the time of each series, not an identity dimension (series-identity/3), so
@@ -380,7 +380,7 @@ def test_estat_samples_hold_no_wage_table(m3):
 def test_matching_is_deterministic_only_never_auto_binds_and_stays_under_max_k(m3):
     results = m3["results"]
     assert {demand_id: len(result.records) for demand_id, result in results.items()} == {
-        GDP: 30, V07: 19, V13: 2, MIRROR: 30}
+        GDP: 30, V07: 19, V13: 2, MIRROR: 18}
     for result in results.values():
         assert {r.tier for r in result.records} == {"deterministic"}
         assert not any(r.auto_bind for r in result.records)  # no demand text carries an official code
@@ -427,9 +427,9 @@ def test_trade_mirror_candidates_findings(m3):
     records = m3["results"][MIRROR].records
     groups = _by_group(records)
     # Comtrade: one group per flow; the series of one flow all get the same score (907: reporter and partner are only in
-    # the dimensions, the table key is split by year), so the order among them is the identity order, not a decision.
+    # the dimensions and the table key), so the order among them is the identity order, not a decision.
     exports, imports = groups["exports_usd", COMTRADE, "X"], groups["imports_usd", COMTRADE, "M"]
-    assert (len(exports), len(imports)) == (12, 12)
+    assert (len(exports), len(imports)) == (6, 6)
     assert len({r.confidence for r in exports}) == 1 and len({r.confidence for r in imports}) == 1
     # The samples hold no Japan-USA pair (392/842 either way): the demand's own pair is a gap before any decision.
     pairs = {(r.series.fixed_dimensions["reporter"], r.series.fixed_dimensions["partner"]) for r in exports + imports}
@@ -438,7 +438,7 @@ def test_trade_mirror_candidates_findings(m3):
     # Finding (UN Comtrade parser 305 + `series_dimensions`, fixed by series-identity/3): the parser used to put `fobvalue`
     # (the value text) and `datasetChecksum` (the getDA release) into the dimensions, so the identity of a Comtrade series
     # held a value and a release marker. Now the dimensions are identifiers only (no value field, no release marker, and
-    # the year is the time, not a dimension); the table key still carries the year, hence 24 Comtrade series, while WTO's
+    # the year is the time, not a dimension), and the table key no longer carries the year: 12 Comtrade series, as WTO's
     # ten years are one series per indicator (2, not 20).
     assert not any({"fobvalue", "cifvalue", "datasetChecksum", "year"} & set(r.series.fixed_dimensions)
                    for r in exports + imports)
