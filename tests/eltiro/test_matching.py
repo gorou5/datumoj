@@ -326,6 +326,24 @@ def test_oecd_unit_suffix_is_dropped_only_when_the_scale_is_confirmed(matching):
     assert {r.series.table_key: r.confidence for r in result.records} == {"a": 0.85, "b": 0.8, "c": 0.8}
 
 
+def test_oecd_currency_of_the_only_country_ranks_as_national_currency(matching):
+    def oecd_profile(table, areas, **changes):
+        return make_profile(unit="JPY ×10^6", areas=areas, scale={"multiplier": 1000000, "evidence": "UNIT_MULT=6"},
+                            series=make_series(source_id="intl-oecd", table_key=table), **changes)
+
+    profiles = [oecd_profile("one", ["JPN"]), oecd_profile("two", ["JPN", "USA"]), oecd_profile("foreign", ["DEU"]),
+                oecd_profile("model", ["JPN"], model_generated_fields=["areas"])]
+    matching.seed(profiles)
+    oecd = consumer(allowed_sources=["intl-oecd"],
+                    models={"consumer": "example-consumer", "authorized_sources": ["intl-oecd"]})
+    result = matching(demand("Nominal GDP", unit="XDC"), profiles, consumer=oecd)
+    assert {r.series.table_key: (r.confidence, r.compatibility.unit) for r in result.records} == {
+        "one": (0.85, "same"), "two": (0.8, "different"), "foreign": (0.8, "different"), "model": (0.8, "different")}
+    with SQLiteMatchStore(matching.options["store"].path.parent / "other") as store:
+        named = matching(demand("Nominal GDP", unit="JPY"), profiles, consumer=oecd, store=store)
+    assert {r.compatibility.unit for r in named.records} == {"same"}  # the demand names the currency itself
+
+
 def test_unit_suffix_and_padding_are_not_inferred_for_other_sources(matching):
     # canonical_unit drops the suffix for OECD only, and never strips spaces: these units are not in the table.
     suffix = make_profile(unit="USD ×10^6", scale={"multiplier": 1000000, "evidence": "UNIT_MULT=6"},

@@ -22,9 +22,7 @@ What m1 CAN show:
   refuses V07 as a whole, naming eu-eurostat, as the plan expects.
 
 What m1 can NOT show (details and the findings behind each are in results/DATUMOJ-WISTERIA-902/summary.md):
-- #002's USD ``source_spread`` is empty because the recorded WDI metadata covers only NY.GDP.MKTP.CN, and its
-  local-currency spread is empty too once OECD's local-currency series (unit "JPY x10^6", a currency code that units.py
-  does not map to XDC) is bound next to IMF's and WDI's (814; before it was hand-checked for IMF and WDI, Japan only).
+- #002's USD ``source_spread`` is empty because the recorded WDI metadata covers only NY.GDP.MKTP.CN.
 - No model and no vector recall (that is 903); every candidate is decided by a simulated person.
 - V13 has no recorded table (tests/fixtures/estat_api/README.md) and ILO (304) is on hold; #003 belongs to 904.
 - Gold for #002 and V07 is verified against R2 generation 92; the score is reported, not gated (0.4).
@@ -564,8 +562,8 @@ def test_us_dollar_series_ranks_first_for_gdp_usd(pilot):
     by_code = {r.series.indicator_code: r for r in usd if r.series.source_id == "intl-wdi"}
     assert "unit same +0.05" in by_code["NY.GDP.MKTP.CD"].reason
     assert "unit different -0.05" in by_code["NY.GDP.MKTP.CN"].reason
-    # A unit that units.py does not list gets neither a bonus nor a penalty (OECD XDC series carry their currency).
-    assert not any("unit " in r.reason for r in usd if r.series.fixed_dimensions.get("UNIT_MEASURE") == "XDC")
+    # OECD XDC series carry their own country's currency code, which is XDC (301): a different unit from USD.
+    assert all("unit different -0.05" in r.reason for r in usd if r.series.fixed_dimensions.get("UNIT_MEASURE") == "XDC")
 
 
 def test_matching_findings_for_the_greek_indicators_are_visible(pilot):
@@ -706,11 +704,8 @@ def test_gdp_gaps_list_what_the_samples_lack(gdp_run):
         # rescaled (a missing recording, not a defect: the real WDI crawl fetches the metadata of every indicator).
         ("gdp_usd_units", "unconfirmed_scale"),
         # ...which leaves WDI's cell empty, so the USD spread has a missing input everywhere;
-        ("spread_usd", "missing_input"),
-        # Finding (units.py, not Eltiro matching): OECD's local-currency series carries its currency code as unit ("JPY
-        # x10^6", "USD x10^6"); units.py never maps a currency code to XDC (the same text means another currency in
-        # another country), so with OECD bound the local-currency spread is a unit_mismatch in every Japan and USA cell.
-        ("spread_lcu", "unit_mismatch")}
+        ("spread_usd", "missing_input")}
+    # No local-currency spread gap: OECD's currency code ("JPY x10^6", "USD x10^6") is its country's XDC (301).
     assert {g["entity"] for g in gaps if g["reason"] == "entity_unavailable"} == {"DEU", "FRA", "GBR"}
     # Gaps are reported, never filled: the cells are empty, not zero.
     units = {(r["source"], r["country"], r["period"].year): r["value"] for r in rows if r["symbol"] == "gdp_usd_units"}
@@ -718,13 +713,13 @@ def test_gdp_gaps_list_what_the_samples_lack(gdp_run):
     # IMF (scale 1) and OECD (UNIT_MULT=6, confirmed) are rescaled to one USD: 5189197.544 x 10^6 = 5189197544000.
     assert units[IMF, "JPN", 2020] == Decimal(5189196607000) and units["intl-oecd", "JPN", 2020] == Decimal(5189197544000)
     assert all(r["value"] is None and r["spread_range"] is None for r in rows if r["symbol"] == "spread_usd")
-    assert all(r["value"] is None for r in rows if r["symbol"] == "spread_lcu" and r["country"] == "USA")
+    assert all(r["value"] is not None for r in rows if r["symbol"] == "spread_lcu" and r["country"] == "USA")
     # Finding (needs a WDI metadata recording for NY.GDP.MKTP.CD, not an Eltiro change): once that scale is confirmed the
     # USD spread over IMF (5189196607000), OECD (5189197.544 x 10^6) and WDI (5189197543645.38) for JPN 2020 would be
     # median 5189197543645.38, range 5189197544000 - 5189196607000 = 937000; today none of it is output.
 
 
-def test_source_spread_of_local_currency_is_empty_while_oecd_unit_is_a_currency_code(pilot, gdp_run):
+def test_source_spread_of_local_currency_includes_the_oecd_currency_code_series(pilot, gdp_run):
     _, rows, _, gaps = gdp_run
     imf = _imf_values("weo_JPN_NGDP_2020-2024.csv", "NGDP", {"JPN"})
     wdi = {int(i["date"]): Decimal(str(i["value"])) for i in pilot["wdi_rows"]
@@ -732,15 +727,17 @@ def test_source_spread_of_local_currency_is_empty_while_oecd_unit_is_a_currency_
     # JPN 2020: IMF 554074300000000 and WDI 554074400000000 (both full local-currency values): before 814 their spread
     # was IMF -50000000 and WDI +50000000 (median = mean of the two, range 100000000).
     assert (imf["JPN", 2020], wdi[2020]) == (Decimal(554074300000000), Decimal(554074400000000))
-    # Finding (units.py, see test_gdp_gaps_list_what_the_samples_lack): now that OECD's local-currency series is a gdp_lcu
-    # candidate and the person bound it, its unit ("JPY x10^6") differs from IMF's and WDI's XDC, and require_same_unit
-    # leaves every Japan and USA cell of the spread empty. The sources are still output, one row per source and year.
+    # 301: OECD's local-currency unit ("JPY x10^6", "USD x10^6") is the country's XDC, so it is subtracted too.
     spread = [r for r in rows if r["symbol"] == "spread_lcu"]
     assert {(r["source"], r["country"]) for r in spread} == {
         (IMF, "JPN"), ("intl-wdi", "JPN"), ("intl-oecd", "JPN"), ("intl-wdi", "USA"), ("intl-oecd", "USA")}
-    assert all(r["value"] is None and r["spread_range"] is None for r in spread)
-    assert {(g["country"], g["period"][:4]) for g in gaps if g["symbol"] == "spread_lcu"} == {
-        (country, str(year)) for country in ("JPN", "USA") for year in range(2020, 2025)}
+    assert not any(g["symbol"] == "spread_lcu" for g in gaps)
+    # JPN 2020: OECD 554074400 x 10^6 equals WDI, so the median is that value and only IMF differs.
+    jpn = {r["source"]: (r["value"], r["spread_range"]) for r in spread
+           if r["country"] == "JPN" and r["period"].year == 2020}
+    assert jpn == {IMF: (Decimal(-100000000), Decimal(100000000)), "intl-wdi": (Decimal(0), Decimal(100000000)),
+                   "intl-oecd": (Decimal(0), Decimal(100000000))}
+    assert all(r["value"] is not None and r["spread_range"] is not None for r in spread)
 
 
 # ---------------------------------------------------------------- V07: Greek deficit revision chain

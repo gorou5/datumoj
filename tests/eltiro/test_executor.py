@@ -401,6 +401,15 @@ def test_different_declared_scales_without_rescale_are_a_scale_mismatch(tmp_path
     assert all(r["value"] is None for r in rows if r["symbol"] == "spread")
 
 
+def test_same_currency_code_written_by_both_sources_is_still_one_unit(tmp_path):
+    # OECD's "JPY" reads as Japan's XDC; a second source writing "JPY" must not become a mismatch because of that.
+    rows, _, gaps = reconcile(tmp_path, {"intl-wdi": ("30", "JPY"), "intl-oecd": ("10", "JPY")},
+                              {"intl-wdi": FULL, "intl-oecd": FULL},
+                              [{"id": "spread", "op": "source_spread", "input": "gdp"}])
+    assert not gaps
+    assert {r["value"] for r in rows if r["symbol"] == "spread"} == {Decimal(-10), Decimal(10)}
+
+
 def test_large_window_fails_without_dropping_required_citations(tmp_path):
     # Contract conflict: MovingAverage.window <= 1200 but CitationEntry.inputs <= 256.
     # Preserve fail-closed behavior while the task owner resolves the contract.
