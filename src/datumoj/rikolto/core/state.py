@@ -571,16 +571,53 @@ def _manifest_raw_references(manifest: Path) -> set[str]:
     return refs
 
 
+def _retained_restore_needs(retained: list[StateGeneration], current: int, specs: list[SourceSpec],
+                            check: Callable[[], None],
+                            retained_refs: Callable[..., set[str]] | None) -> set[str] | None:
+    """Raw that restoring an older retained generation requires despite optional markers.
+
+    Restore re-applies the raw policy to the restored manifest. None means a
+    manifest could not be read, so nothing is known to be unneeded.
+    """
+    def manifest_sha(generation):
+        return next((c.sha256 for c in generation.stores if c.name == "manifest.sqlite"), None)
+
+    # A manifest identical to the current one is already covered by current protection.
+    seen = {manifest_sha(g) for g in retained if g.generation == current} - {None}
+    needed = set()
+    for generation in retained:
+        digest = manifest_sha(generation)
+        if generation.generation == current or digest in seen:
+            continue
+        check()
+        try:
+            if retained_refs is None:
+                raise StateError("保留代次引用读取器缺失")
+            needed.update(retained_refs(generation, specs))
+        except _CleanupTimeout:
+            raise
+        except Exception:  # noqa: BLE001 -- Unknown requirements protect the raw.
+            _LOG.warning("保留代次的 manifest 读不到；未经回执确认的 raw 本轮不删")
+            return None
+        seen.add(digest)
+        check()
+    return needed
+
+
 def plan_cleanup(objects: list[StateObject], history: list[StateGeneration], current: int,
                  manifest: Path, specs: list[SourceSpec], *, now: datetime,
                  check: Callable[[], None] = lambda: None,
                  receipt: NasReceipt | None = None,
-                 retained_refs: Callable[[StateGeneration], set[str]] | None = None) -> dict:
+                 retained_refs: Callable[..., set[str]] | None = None) -> dict:
     """Plan GC from inventory/manifests; delegate retained reads to the caller.
 
     Switches affect execution, not eligibility. Unpublished descriptors veto
     orphan raw reclamation. The supplied reader loads only retained manifests;
     unavailable references veto that class. Execution must hold a write lease.
+
+    Raw needed to restore a retained generation is held (``held_raw``), and so
+    is all expired raw when such a manifest is unreadable. A NAS receipt keeps
+    its early deletion right: confirmed raw is never held this way.
     """
     inventory = {obj.key: obj for obj in objects}
     history = [g for g in history if g.generation <= current]
@@ -623,10 +660,18 @@ def plan_cleanup(objects: list[StateObject], history: list[StateGeneration], cur
                 break
             check()
         orphan_raw = [obj for obj in orphan_raw if obj.key.rsplit("/", 1)[-1] not in referenced]
+    raw = [obj for obj in objects if obj.key in raw_keys and obj.key not in required]
+    confirmed = receipt.sha256 if receipt is not None else frozenset()
+    unconfirmed = [obj for obj in raw if obj.key.rsplit("/", 1)[-1] not in confirmed]
+    needed = _retained_restore_needs(retained, current, specs, check, retained_refs) if unconfirmed else set()
+    held = [obj for obj in unconfirmed if needed is None or obj.key.rsplit("/", 1)[-1] in needed]
+    held_keys = {obj.key for obj in held}
     return {
         "generations": expired,
         "copies": [obj for obj in objects if obj.key.startswith("copies/sha256/") and obj.key not in copies],
-        "raw": [obj for obj in objects if obj.key in raw_keys and obj.key not in required],
+        "raw": [obj for obj in raw if obj.key not in held_keys],
+        "held_raw": held,
+        "held_raw_unreadable": needed is None,
         "orphan_raw": [] if skip_reason else orphan_raw,
         "orphan_raw_skip_reason": skip_reason,
         "unrecognized_raw": [obj for obj in objects if obj.key.startswith("raw/") and not _RAW_KEY.fullmatch(obj.key)],
@@ -1150,15 +1195,36 @@ class StateManager:
         except Exception:  # noqa: BLE001 -- 代次列表校验边界必须隐藏任意 SDK 错误。
             raise StateError("状态代次列表校验失败") from None
 
-    def generation_raw_references(self, candidate: StateGeneration) -> set[str]:
-        """Read a retained manifest with the restore checksum/cache boundary."""
+    def retained_raw_estimate(self, specs: list[SourceSpec], *, now: datetime) -> dict:
+        """Read-only: raw that cleanup would delete at ``now`` but for retained generations.
+
+        ``data_dir`` must hold the current manifest. ``unreadable`` marks an
+        upper bound: a retained manifest could not be read.
+        """
+        objects = self.store.list_objects("")
+        history = self.list()
+        plan = plan_cleanup(objects, history, history[0].generation if history else 0,
+                            self.data_dir / "manifest.sqlite", specs, now=now,
+                            receipt=read_receipt(self.store, now=now)[1],
+                            retained_refs=self.generation_raw_references)
+        return {"objects": len(plan["held_raw"]), "bytes": sum(obj.size_bytes for obj in plan["held_raw"]),
+                "unreadable": plan["held_raw_unreadable"]}
+
+    def generation_raw_references(self, candidate: StateGeneration,
+                                  specs: list[SourceSpec] | None = None) -> set[str]:
+        """Read a retained manifest with the restore checksum/cache boundary.
+
+        Return every referenced hash, or with ``specs`` only the policy-protected
+        ones, which restore requires whatever their optional markers say.
+        """
         stores = [copy for copy in candidate.stores
                   if copy.name == "manifest.sqlite" or copy.name.startswith("manifest.sqlite.blocks/")]
         if not any(copy.name == "manifest.sqlite" for copy in stores):
             raise StateError("状态缺少 manifest")
         with self._temporary_stage(prefix="retained-refs-") as stage:
             self._materialize_copies(stores, stage)
-            return _manifest_raw_references(stage / "manifest.sqlite")
+            manifest = stage / "manifest.sqlite"
+            return _manifest_raw_references(manifest) if specs is None else _raw_policy(manifest, specs)[1]
 
     def _materialize_copies(self, stores: list[StoreCopy], stage: Path) -> None:
         """Download only the selected stores, retaining restore validation and reuse."""
