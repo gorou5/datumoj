@@ -720,8 +720,9 @@ def test_gap_reports_scores_and_evidence(m3, runs, decisions, packages):
         keep = ("true_positives", "false_positives", "false_negatives", "precision", "recall", "evaluated", "failures")
         return {tier: {k: getattr(getattr(report, tier), k) for k in keep} for tier in ("overall", "deterministic")}
 
-    # Two readings, both only reported: the matcher's candidates before any decision (all pending, so every candidate is a
-    # prediction), and the person's decisions (rejected candidates are not predictions any more).
+    # Two readings, both only reported: the matcher's candidates before any decision (all pending, so each indicator's
+    # first candidate is the prediction), and the person's decisions (confirmed candidates are the predictions; an
+    # indicator without one falls back to its first candidate that is not rejected).
     scores = {"candidates": {}, "after_decisions": {}}
     for name in PILOTS:
         scores["candidates"][name] = metrics(score_matches([golds[name]], m3["results"][name].records, thresholds))

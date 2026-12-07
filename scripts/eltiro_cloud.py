@@ -35,6 +35,8 @@ from time import monotonic
 import yaml
 from cloud_qa import Failure, generation_history, quiet, restore_generation, restore_latest
 
+from datumoj.eltiro.report_safety import SUMMARY_DIMENSIONS
+
 ROOT = Path(__file__).resolve().parents[1]
 DEMANDS_DIR = ROOT / "eval/eltiro/demands"
 BINDINGS_DIR = ROOT / "eval/eltiro/bindings"
@@ -52,14 +54,6 @@ GAP_KEYS = ("symbol", "reason", "entity")
 MODES = ("run", "refresh")
 # Eltiro's own directories under the data root; everything else there belongs to the restored Rikolto replica.
 ELTIRO_STATE = ("eltiro", "consumer")
-# The only dimension keys whose values the summary shows (compared in lower case): identifiers of an entity, flow,
-# classification, period or unit. Every other key is only counted, because a parser may put an amount or a dataset
-# checksum into ``dims`` (Comtrade: fobvalue, cifvalue, datasetChecksum). Extend this set deliberately, never by pattern.
-SUMMARY_DIMENSIONS = frozenset({
-    "reporter", "partner", "partner2", "flow", "cmd", "classification", "customs", "mot", "year", "freq", "unit",
-    "unit_measure", "ref_area", "country", "geo", "sector", "indicator", "table_identifier", "price_base",
-    "transformation", "valuation", "frequency", "currency", "na_item", "activity", "counterpart_sector", "expenditure",
-    "instr_asset", "transaction"})
 # The summary check only looks for numbers of at least this many digits: shorter ones (years, ISO numeric and
 # classification codes, counts, confidence) cannot be told from identifiers. The whitelist is the main defence; the
 # scan is a tripwire for what the whitelist lets through and cannot see small values such as a percentage.

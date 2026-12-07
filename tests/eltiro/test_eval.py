@@ -59,6 +59,15 @@ def test_complete_identity_deduplication_and_validation():
         score_matches([gold(), gold()], [], thresholds())
 
 
+def test_prediction_rule_is_named_and_the_old_rule_stays_available():
+    records = [make_match(confidence=0.9), make_match(series=make_series(table_key="second"), confidence=0.1)]
+    report = score_matches([gold()], records, thresholds())
+    assert report.prediction_rule == "bound_else_top1" and report.overall.precision == 1
+    assert report.by_rule["not_rejected"].overall.precision == 0.5
+    old = score_matches([gold()], records, thresholds(), prediction_rule="not_rejected")
+    assert old.overall.precision == 0.5 and not old.passed
+
+
 def value_table(**changes):
     point = {"id": "one", "status": "verified", "selector": {
         "demand_id": "example-demand", "country": "JPN", "period": "2023", "indicator_key": "gdp",

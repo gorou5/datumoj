@@ -4,6 +4,7 @@ Local files are bounded safe YAML. Malformed inputs raise ValueError; evaluation
 failures are returned in reports. See eval/eltiro/README.md for the row/gate adapters.
 """
 
+import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date
 from decimal import ROUND_HALF_EVEN, Decimal
@@ -14,6 +15,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
 from datumoj.eltiro.models import MAX_FILE_BYTES, MatchRecord, SeriesIdentity
+from datumoj.eltiro.report_safety import SUMMARY_DIMENSIONS
 
 
 class _Model(BaseModel):
@@ -109,21 +111,60 @@ class MatchMetrics(_Model):
     failures: list[str]
 
 
-class MatchReport(_Model):
+PredictionRule = Literal["bound_else_top1", "not_rejected"]
+
+
+class RuleScore(_Model):
     overall: MatchMetrics
     deterministic: MatchMetrics
-    skipped_gold: list[str]
-    skipped_predictions: int
     passed: bool
 
 
-def score_matches(gold: Sequence[GoldSet], records: Iterable[MatchRecord], thresholds: Thresholds) -> MatchReport:
-    """Score unique non-rejected recommendations in exactly one generation.
+class MatchReport(RuleScore):
+    """The inherited fields follow ``prediction_rule``; ``by_rule`` holds both rules for comparison."""
 
-    Exact pending identities are ignored; unlisted predictions are false positives.
+    prediction_rule: PredictionRule
+    by_rule: dict[PredictionRule, RuleScore]
+    skipped_gold: list[str]
+    skipped_predictions: int
+
+
+def _bound_else_top1(candidates: Mapping[tuple, MatchRecord]) -> dict[tuple, MatchRecord]:
+    """Per indicator: what the executor binds (confirmed or auto_bind), else the first non-rejected candidate."""
+    indicators = {}
+    for key, record in candidates.items():
+        if record.confirmation != "rejected":
+            indicators.setdefault(key[:3], []).append((key, record))
+    selected = {}
+    for items in indicators.values():
+        bound = [(key, r) for key, r in items if r.confirmation == "confirmed" or r.auto_bind]
+        # Same order as the matcher: confidence, then the series as sorted JSON; never the caller's input order.
+        selected.update(bound or [min(items, key=lambda item: (-item[1].confidence, json.dumps(
+            item[1].series.model_dump(mode="json"), sort_keys=True, ensure_ascii=False)))])
+    return selected
+
+
+def _public_identity(series: tuple) -> str:
+    """A candidate that is not in gold, with whitelisted dimension values only; the others are counted."""
+    source_id, table_key, _, indicator_code, dimensions = series
+    kept = {key: value for key, value in dimensions if key.lower() in SUMMARY_DIMENSIONS}
+    return f"{source_id}/{table_key} code={indicator_code} dimensions={kept} omitted={len(dimensions) - len(kept)}"
+
+
+def score_matches(gold: Sequence[GoldSet], records: Iterable[MatchRecord], thresholds: Thresholds,
+                  *, prediction_rule: PredictionRule = "bound_else_top1") -> MatchReport:
+    """Score unique candidates of exactly one generation.
+
+    ``bound_else_top1`` predicts, per indicator, every confirmed or automatically bound
+    candidate, or only the highest-ranked non-rejected one when there is none.
+    ``not_rejected`` (the 0.4 rule) predicts every non-rejected candidate.
+    Exact pending identities are ignored after that choice (a pending binding or first
+    place is not replaced by the next candidate); unlisted predictions are false positives.
     All verified positives form both recall denominators. Counterexample automatic
-    bindings count even if a human has not yet confirmed the recommendation.
+    bindings are counted over all candidates, whatever the prediction rule.
     """
+    if prediction_rule not in ("bound_else_top1", "not_rejected"):
+        raise ValueError("unknown prediction rule")
     scopes = [(item.demand_id, item.demand_version) for item in gold]
     if len(set(scopes)) != len(scopes):
         raise ValueError("duplicate demand/version in gold")
@@ -134,7 +175,6 @@ def score_matches(gold: Sequence[GoldSet], records: Iterable[MatchRecord], thres
     pending = {key for key, entry in entries.items() if entry.status == "pending_h2"}
     positives = {key for key, entry in entries.items() if entry.status == "verified" and entry.expected == "positive"}
     negatives = {key for key, entry in entries.items() if entry.status == "verified" and entry.expected == "negative"}
-    predictions = {}
     generations = set()
     skipped = 0
     seen = {}
@@ -151,23 +191,23 @@ def score_matches(gold: Sequence[GoldSet], records: Iterable[MatchRecord], thres
         seen[key] = record
         if key in pending:
             skipped += 1
-        elif record.confirmation != "rejected":
-            predictions[key] = record
     if len(generations) > 1:
         raise ValueError("score each generation separately")
 
-    def metrics(tier: str | None, limit: MetricLimit) -> MatchMetrics:
-        selected = {key for key, record in predictions.items() if tier is None or record.tier == tier}
+    def metrics(predictions: Mapping[tuple, MatchRecord], tier: str | None, limit: MetricLimit) -> MatchMetrics:
+        selected = {key for key, record in predictions.items()
+                    if key not in pending and (tier is None or record.tier == tier)}
         tp = len(selected & positives)
         fp = len(selected - positives)
         missing = positives - selected
-        bindings = sum(predictions[key].auto_bind for key in selected & negatives)
+        bindings = sum(record.auto_bind for key, record in seen.items()
+                       if key in negatives and (tier is None or record.tier == tier))
         precision = tp / len(selected) if selected else None
         recall = tp / len(positives) if positives else None
         failures = [f"missing {key[0]} v{key[1]}: {entries[key].id}" for key in sorted(missing, key=repr)]
         for key in sorted(selected - positives, key=repr):
             entry = entries.get(key)
-            failures.append(f"unexpected {key[0]}/{key[2]}: {entry.id if entry else key[3]!s}")
+            failures.append(f"unexpected {key[0]}/{key[2]}: {entry.id if entry else _public_identity(key[3])}")
         if bindings:
             failures.append(f"counterexample auto-bindings: {bindings}")
         evaluated = bool(positives)
@@ -179,11 +219,21 @@ def score_matches(gold: Sequence[GoldSet], records: Iterable[MatchRecord], thres
                             precision=precision, recall=recall, counterexample_bindings=bindings,
                             evaluated=evaluated, passed=passed, failures=failures)
 
-    overall = metrics(None, thresholds.overall)
-    deterministic = metrics("deterministic", thresholds.deterministic)
-    return MatchReport(overall=overall, deterministic=deterministic,
+    def score(predictions: Mapping[tuple, MatchRecord]) -> RuleScore:
+        overall = metrics(predictions, None, thresholds.overall)
+        deterministic = metrics(predictions, "deterministic", thresholds.deterministic)
+        return RuleScore(overall=overall, deterministic=deterministic,
+                         passed=overall.passed and deterministic.passed)
+
+    by_rule = {
+        "bound_else_top1": score(_bound_else_top1(seen)),
+        "not_rejected": score({key: r for key, r in seen.items() if r.confirmation != "rejected"}),
+    }
+    chosen = by_rule[prediction_rule]
+    return MatchReport(overall=chosen.overall, deterministic=chosen.deterministic, passed=chosen.passed,
+                       prediction_rule=prediction_rule, by_rule=by_rule,
                        skipped_gold=[f"{key[0]}:{entries[key].id}" for key in sorted(pending, key=repr)],
-                       skipped_predictions=skipped, passed=overall.passed and deterministic.passed)
+                       skipped_predictions=skipped)
 
 
 Finite = Annotated[Decimal, Field(allow_inf_nan=False)]
