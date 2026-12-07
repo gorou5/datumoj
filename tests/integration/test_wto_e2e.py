@@ -1,4 +1,4 @@
-"""Offline WTO bulk plugin → real stores → query_sql/cite; a 304 adds no snapshot.
+"""Offline WTO bulk plugin → real stores → Eltiro profiles and query_sql/cite; a 304 adds no snapshot.
 
 The ZIP is the recorded excerpt; robots.txt is synthetic. ReplayTransport rejects unknown URLs,
 so any request outside stats.wto.org's bulk path fails the test.
@@ -10,6 +10,8 @@ from decimal import Decimal
 import httpx
 import pytest
 
+from datumoj.eltiro.profile_store import SQLiteProfileStore
+from datumoj.eltiro.profiles import generate_profiles
 from datumoj.rikolto import wiring
 from datumoj.rikolto.core.http import PoliteHttpFetcher, Recorded, ReplayTransport
 from datumoj.rikolto.core.models import Citation, FetchOutcome, SourceText
@@ -49,10 +51,18 @@ def test_query_citation_release_and_304_skips_new_snapshot(tmp_path, monkeypatch
         return transport
 
     try:
-        crawl(Recorded(ZIP, headers=headers))
+        first = crawl(Recorded(ZIP, headers=headers))
+        sent = {k.lower() for k in first.request_headers[-1]}
+        assert not sent & {"if-none-match", "if-modified-since"}  # no earlier snapshot, so a plain GET
         parsed = deps.parse_pending(deps.pipeline_deps, SPEC.id)
         assert not parsed.failed and not parsed.no_parser, parsed
         assert deps.observations.query_readonly("SELECT count(*) FROM observations").rows == [(120,)]
+        with SQLiteProfileStore(tmp_path / "data") as store:
+            profiles = generate_profiles(1, observations=deps.observations, catalog=deps.catalog,
+                                         chunks=deps.chunks, registry=deps.registry, store=store)
+        series = [p for p in profiles if p.availability == "observations"]
+        assert {p.series.indicator_code for p in series} == {"ITS_MTV_AX", "ITS_MTV_AM"}
+        assert {tuple(p.areas) for p in series} == {("156", "250", "276", "392", "410", "840")}
         answer = deps.tools.query_sql(SQL)
         assert answer["gap_state"] == "ok", answer
         evidence, = answer["data"]["provenance"]
