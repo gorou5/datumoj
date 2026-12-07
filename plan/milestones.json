@@ -46,6 +46,15 @@
       "summary": "R2 容量治理：只读盘点、写入前容量闸门、按来源保留期限、数据库保留与一次性 VACUUM。检查点 901 两步通过：真实 R2 从 7.92 GB 降到 6.86 GB，chunks.sqlite 从 2.70 GB 缩到 1.00 GB。按并行小版本规则发布时取号 0.5，tag 打在 main 上。",
       "tag": "v0.5.0-katabami",
       "plan": "docs/plans/katabami-r2-capacity.md"
+    },
+    {
+      "version": "CHRYSANTHEMUM",
+      "codename": "菊",
+      "status": "doing",
+      "label": "开发中（feature/chrysanthemum，并行小版本，aaronjin2023 认领）",
+      "summary": "收尾 0.4 遗留：摘要不外流、打包字段与署名、单位与修订链、匹配与评分、WTO/IMF/毎月勤労統計数据、refresh 的 raw 保护。",
+      "tag": null,
+      "plan": "docs/plans/chrysanthemum-wisteria-followups.md"
     }
   ],
   "milestones": [
@@ -367,6 +376,28 @@
       "pr": 226,
       "summary": "版本表经 #227 改为 0.5；验收记录随 #226 进 main，在其合并提交上打 tag。cloud-run 定时仍关闭。",
       "acceptance": "docs/acceptance/katabami.md"
+    },
+    {
+      "version": "CHRYSANTHEMUM",
+      "id": "P1",
+      "title": "计划合并",
+      "status": "done",
+      "date": "2026-12-06",
+      "tag": null,
+      "pr": 232,
+      "summary": "CHRYSANTHEMUM（菊）收尾 0.4 遗留：摘要不外流、打包字段与署名、单位与修订链、匹配与评分、WTO/IMF/毎月勤労統計数据、refresh 的 raw 保护。计划与 H1 来源核实（毎月勤労統計走 jp-estat-files）随 #232 合并进 main。",
+      "acceptance": null
+    },
+    {
+      "version": "CHRYSANTHEMUM",
+      "id": "开工",
+      "title": "feature/chrysanthemum 开发",
+      "status": "doing",
+      "date": "2026-12-06",
+      "tag": null,
+      "pr": null,
+      "summary": "2026-12-06 认领开工，15 个任务；101（摘要白名单与不含数值检查）、202（署名与许可通知）已合进 feature/chrysanthemum。检查点 901 通过后向 main 提 PR。",
+      "acceptance": null
     }
   ]
 }
