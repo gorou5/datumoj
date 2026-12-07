@@ -802,8 +802,8 @@ def test_greek_run_orders_releases_by_release_time_and_marks_the_code_correspond
     # revision_delta is relative to the series' first release. The code change splits the chain in two series (the
     # person decided to keep the original code, 2026-11-20), so the baseline restarts at 2010-04:
     # GGB_NGDP: -6.398 - (-4.509) = -1.889; GGXCNL_NGDP: -13.584 - (-12.866) = -0.718, -15.424 - (-12.866) = -2.558, ...
-    # Finding (Eltiro, design): an indicator cannot bind two series as one revision chain, so revision_delta does not
-    # run from 2009-04 across the code change. The correspondence is only written on the rows (note), not used.
+    # The V07 demand declares no `revision_chains`, so revision_delta does not run from 2009-04 across the code change
+    # (a declared chain would; CHRYSANTHEMUM 302). The correspondence written on the rows (note) is not used.
     delta = {r["release_id"]: r["value"] for r in rows if r["symbol"] == "revision_delta" and r["source"] == IMF
              and r["period"].year == 2009}
     assert delta == {
