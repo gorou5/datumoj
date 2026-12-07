@@ -52,6 +52,11 @@ _REPORT_REASONS = frozenset({"missing", "catalog_only", "document_only", "pendin
                              "below_min_sources", "rejected_only"})
 _LEGACY_KEY = ("symbol", "country", "region_scheme", "region", "period", "source", "release_id")
 _KEY = (*_LEGACY_KEY, "series_sha256")
+# Output columns read from series dimensions of the same name. They leave even for derived_only rows, so only short codes
+# pass: never free source text. A valuation starts with a letter (CIF, FOB), so it cannot be an amount.
+_CODE = re.compile(r"[A-Za-z0-9_-]{1,16}\Z")
+_SERIES_CODES = {"reporter": _CODE, "partner": _CODE, "flow": _CODE,
+                 "valuation": re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,15}\Z")}
 
 
 def _json(value):
@@ -249,6 +254,36 @@ def _difference(rows, previous):
             "added": added, "deleted": deleted, "changed": changes, "incomparable": incomparable}
 
 
+def _dimensions(series):
+    """fixed_dimensions of every series behind a run cell: one series key, or a (nested) list for two-input results."""
+    try:
+        value = json.loads(series)
+    except (TypeError, ValueError):
+        return [{}]
+    if isinstance(value, list):
+        return [dims for item in value for dims in _dimensions(item)]
+    dims = value.get("fixed_dimensions") if isinstance(value, dict) else None
+    return [dims if isinstance(dims, dict) else {}]
+
+
+def _identity_columns(row, demand):
+    """The requested identity columns of one run row; null when unknown or when its input series disagree."""
+    requested = set(demand.output.fields) - {i.key for i in demand.indicators} - {op.id for op in demand.operations}
+    leaves = _dimensions(row.get("series"))
+    columns = {}
+    for name, pattern in _SERIES_CODES.items():
+        if name in requested:
+            values = [leaf.get(name) for leaf in leaves]
+            value = values[0] if values and all(v == values[0] for v in values) else None
+            columns[name] = value if isinstance(value, str) and pattern.match(value) else None
+    if "month" in requested:
+        # YYYY-MM, so a demand that asks for month without year (#004) still tells the years apart. An annual or
+        # quarterly period starts on a month's first day but is not that month.
+        monthly = demand.period.frequency in ("monthly", "daily")
+        columns["month"] = f'{row["period"]:%Y-%m}' if monthly else None
+    return columns
+
+
 def _data_table(rows, source_table, demand):
     symbols = {i.key for i in demand.indicators} | {op.id for op in demand.operations}
     fields = []
@@ -259,6 +294,8 @@ def _data_table(rows, source_table, demand):
             fields.append(pa.field(name, source_table.schema.field("value").type))
         elif name == "year":
             fields.append(pa.field(name, pa.int64()))
+        elif name == "month" or name in _SERIES_CODES:
+            fields.append(pa.field(name, pa.string()))
         elif name in IDENTIFIERS + NUMBERS + UNITS + RAW_TEXT:
             fields.append(source_table.schema.field(name))
         else:
@@ -355,6 +392,8 @@ def package_run(run_id, *, data_root, registry, consumers, demands):
         os.close(directory)
     # Hash the exact UTF-8 series cell before restricted source text is removed.
     digests = [sha256((row.get("series") or "").encode("utf-8")).hexdigest()[:16] for row in rows]
+    # Identity columns are read here for the same reason: the gate drops `series` from non-raw_ok rows.
+    rows = [{**row, **_identity_columns(row, demand)} for row in rows]
     sanitizations = []
     try:
         rows, index, summary = check_rows(rows, citations, registry=registry, demand=demand, consumer=consumer,

@@ -14,6 +14,8 @@ _RANK = {Outflow.raw_ok: 0, Outflow.derived_only: 1, Outflow.no_outflow: 2}
 IDENTIFIERS = (
     "citation_id", "symbol", "country", "region_scheme", "region", "period", "source",
     "release_id", "released_at", "release_position",
+    # Codes and a YYYY-MM month that the package step reads from the series identity and period.
+    "reporter", "partner", "flow", "valuation", "month",
 )
 NUMBERS = ("value", "spread_range")
 UNITS = ("unit",)
