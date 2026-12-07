@@ -16,6 +16,7 @@ from pathlib import Path
 
 from pydantic import TypeAdapter
 
+from datumoj.eltiro.areas import BY_SCHEME
 from datumoj.eltiro.concept_notes import list_concept_notes
 from datumoj.eltiro.contracts import BATCH_QUERY_TIMEOUT_S, ProfileStore
 from datumoj.eltiro.match_store import MatchResult, SQLiteMatchStore, series_key
@@ -97,22 +98,34 @@ def _profile_text(profile: SeriesProfile) -> str:
                      for _, text in sorted(values.items()))
 
 
+def _profile_country(profile):
+    """The profile's only country (ISO alpha-3) from source metadata, else None."""
+    areas = profile.areas
+    if len(areas) != 1 or "areas" in profile.model_generated_fields:
+        return None
+    return areas[0] if areas[0] in BY_SCHEME["ISO3166-1-alpha3"] else None
+
+
 def _profile_unit(profile):
     """The profile's unit as a comparable code (units.py table; an unlisted unit stays its own text)."""
-    return canonical_unit(profile.series.source_id, profile.unit, scale_confirmed=profile.scale.multiplier is not None)
+    return canonical_unit(profile.series.source_id, profile.unit, scale_confirmed=profile.scale.multiplier is not None,
+                          country=_profile_country(profile))
 
 
 _UNIT_CODES = frozenset(c.casefold() for c in UNIT_CODES.values())
 
 
 def _listed_unit(profile):
-    """True only when canonical_unit found the profile's unit in the table (it returns an unlisted unit unchanged)."""
+    """True only when canonical_unit knows the profile's unit: listed in the table, or its country's national currency."""
     source, unit = profile.series.source_id, profile.unit
     if (source, unit) in UNIT_CODES:
         return True
+    confirmed = profile.scale.multiplier is not None
+    without_country = canonical_unit(source, unit, scale_confirmed=confirmed)
+    if _profile_unit(profile) != without_country:  # read as XDC because of the country
+        return True
     # With a confirmed scale canonical_unit drops the OECD "x10^n" suffix first; then the remaining text must be listed.
-    return (profile.scale.multiplier is not None and canonical_unit(source, unit, scale_confirmed=True) != unit
-            and (source, unit.partition(" ×10^")[0]) in UNIT_CODES)
+    return confirmed and without_country != unit and (source, unit.partition(" ×10^")[0]) in UNIT_CODES
 
 
 def _unit_adjustment(indicator, profile):
@@ -139,7 +152,11 @@ def _confidence(base, preferred, unit_delta):
 def _compatibility(indicator, profile, official):
     unit = "unknown"
     if indicator.unit is not None and profile.unit is not None:
-        unit = "same" if indicator.unit.strip().casefold() == _profile_unit(profile).strip().casefold() else "different"
+        # A demand that names the currency itself ("JPY") still agrees with a series read as XDC.
+        as_written = canonical_unit(profile.series.source_id, profile.unit,
+                                    scale_confirmed=profile.scale.multiplier is not None)
+        codes = {c.strip().casefold() for c in (_profile_unit(profile), as_written)}
+        unit = "same" if indicator.unit.strip().casefold() in codes else "different"
     return Compatibility(unit=unit, methodology="same" if official else "unknown",
                          survey="same" if official else "unknown")
 

@@ -538,21 +538,19 @@ def test_gdp_gaps_report_what_the_samples_and_the_verified_gold_lack(runs):
         ("gdp_usd", "insufficient_sources"), ("gdp_lcu", "insufficient_sources"),
         # WDI's NY.GDP.MKTP.CD has no recorded metadata, so its scale is unconfirmed (as in m1) and the USD spread is empty.
         ("gdp_usd_units", "unconfirmed_scale"), ("spread_usd", "missing_input"),
-        # Finding (units.py, as m1): OECD's local-currency unit is a currency code ("JPY x10^6") that units.py does not map
-        # to XDC, so the local-currency spread is a unit_mismatch wherever OECD is bound next to WDI.
-        ("spread_lcu", "unit_mismatch"), ("spread_lcu", "insufficient_sources")}
+        # As m1 (301): OECD's currency code is its country's XDC, so no local-currency unit_mismatch.
+        ("spread_lcu", "insufficient_sources")}
     assert {(g["symbol"], g["entity"]) for g in gaps if g["reason"] == "entity_unavailable"} == {
         ("gdp_usd", "DEU"), ("gdp_usd", "FRA"), ("gdp_usd", "GBR"), ("gdp_lcu", "GBR")}
     assert all(set(g) == {"symbol", "reason"} for g in gaps if g["reason"] == "insufficient_sources"
                and g["symbol"] in ("gdp_usd", "gdp_lcu"))
     where = {key: {g["country"] for g in gaps if (g["symbol"], g["reason"]) == key} for key in (
-        ("spread_lcu", "insufficient_sources"), ("spread_lcu", "unit_mismatch"))}
-    assert where == {("spread_lcu", "insufficient_sources"): {"DEU", "FRA"},
-                     ("spread_lcu", "unit_mismatch"): {"JPN", "USA"}}
+        ("spread_lcu", "insufficient_sources"),)}
+    assert where == {("spread_lcu", "insufficient_sources"): {"DEU", "FRA"}}
     # Gaps are reported, never filled: the cells are empty, not zero.
     assert all(r["value"] is None for r in rows if r["symbol"] == "spread_usd")
     assert all(r["value"] is None for r in rows if r["symbol"] == "gdp_usd_units" and r["source"] == WDI)
-    assert all(r["value"] is None for r in rows if r["symbol"] == "spread_lcu" and r["source"] == OECD)
+    assert all(r["value"] is not None for r in rows if r["symbol"] == "spread_lcu" and r["source"] == OECD)
 
 
 # ---------------------------------------------------------------- V07 Greek deficit revision chain

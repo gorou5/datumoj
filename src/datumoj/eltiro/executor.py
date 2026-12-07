@@ -330,9 +330,14 @@ def _derived(operation, anchor, inputs, demand, gaps, *, absent=False):
     if absent:
         reason = "incomplete_window"
     # Units are compared through the explicit table (units.py); unlisted units compare by original text.
-    units = {canonical_unit(c.source, c.unit, scale_confirmed=c.scale is not None and c.scale.multiplier is not None)
-             for c in inputs}
-    if demand.align.require_same_unit and len(inputs) > 1 and (any(c.unit is None for c in inputs) or len(units) > 1):
+    # Read by each cell's country (national currency -> XDC) or as written: either agreeing is the same unit, so two
+    # sources that both write "JPY" stay comparable.
+    by_country, as_written = ({canonical_unit(
+        c.source, c.unit, scale_confirmed=c.scale is not None and c.scale.multiplier is not None,
+        country=c.entity[1] if national and c.entity[0] == "country" else None) for c in inputs}
+        for national in (True, False))
+    if demand.align.require_same_unit and len(inputs) > 1 and (
+            any(c.unit is None for c in inputs) or min(len(by_country), len(as_written)) > 1):
         reason = "unit_mismatch"
     scales = {str(c.scale.multiplier) for c in inputs if c.scale is not None and c.scale.multiplier is not None}
     if operation.op != "rescale" and len(scales) > 1:
