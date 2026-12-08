@@ -33,6 +33,9 @@ Thumbs.db
 .idea/
 *.swp
 
-# 调度器任务的完成说明和评测输出（含本机路径），只留在本地
-/results/
+# 调度器任务的评测输出（含本机路径）只留在本地；完成说明 summary.md 要提交，审查才看得到（不得写本机路径）
+/results/*
+!/results/*/
+/results/*/*
+!/results/*/summary.md
 /bin/orch
