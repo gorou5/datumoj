@@ -294,6 +294,9 @@ def test_estat_titles_and_sql_match_original_cells(table_chain, evidence):
                 locator = f"sheet={book.worksheets[0].title};cell=E24"
             finally:
                 book.close()
+        elif table["layout"] == "long_maikin":  # 长表没有第 977 行：核对 1990-01 的 現金給与総額
+            expected = Decimal(list(csv.reader(path.read_bytes().decode("cp932").splitlines()))[5][6])
+            locator = "cell=G6;row=6"
         else:
             expected = Decimal(list(csv.reader(path.read_bytes().decode("cp932").splitlines()))[976][8])
             locator = "cell=I977;row=977"

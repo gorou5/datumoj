@@ -62,6 +62,29 @@ TABLES = [
     },
 ]
 
+# long_maikin 的文件没有表题，目录条目指向表头行，所以不套用上面按表题核对的用例，只进合格测试。
+LONG_TABLES = [
+    {
+        "stat_inf_id": stat_inf_id,
+        "survey": "毎月勤労統計調査",
+        "title": f"毎月勤労統計 {name}",
+        "layout": "long_maikin",
+        "expected_area_level": "national",
+        "series_kind": kind,
+        "measure": "現金給与総額",
+        "filters": {"産業分類": "TL", "規模": "T", "就業形態": "0"},
+        "release_id": f"maikin-{name}",
+        "released_at": released_at,
+        "filename": f"{stat_inf_id}_maikin_{name}.csv",
+        "file_kind": 1,
+        "format": "csv",
+    }
+    for stat_inf_id, name, kind, released_at in (
+        ("000032189776", "genkou", "実数", "2026-11-25"),
+        ("000031981250", "juurai", "従来の公表値（実数）", "2021-06-17"),
+    )
+]
+
 
 def _sample(table: dict[str, object]) -> ParseSample:
     data = (FIXTURES / str(table["filename"])).read_bytes()
@@ -89,7 +112,7 @@ class TestEstatDatasetParserContract(ParserSuite):
 
     @pytest.fixture
     def samples(self):
-        return [_sample(table) for table in TABLES]
+        return [_sample(table) for table in TABLES + LONG_TABLES]
 
     @pytest.fixture
     def bad_samples(self):
@@ -146,6 +169,17 @@ def test_dataset_resource_and_title_citation_are_stable(table):
     assert first.resources == second.resources
     assert first.observations == second.observations
     assert first.observations and all(obs.dataset_key == dataset_key for obs in first.observations)
+
+
+@pytest.mark.parametrize("table", LONG_TABLES, ids=lambda table: str(table["stat_inf_id"]))
+def test_long_maikin_dataset_points_at_the_header_row(table):
+    sample = _sample(table)
+    result = EstatTableParser().parse(sample.snapshot, sample.data, sample.meta)
+    (dataset,), (chunk,) = result.datasets, result.chunks
+    assert dataset.dataset_key == f"jp-estat-files:{table['stat_inf_id']}"
+    assert dataset.published_at.isoformat() == table["released_at"]
+    assert dataset.locator == chunk.locator == "row=1"
+    assert chunk.text == sample.data.split(b"\r\n")[0].decode("cp932")
 
 
 def test_publisher_comes_from_the_table_entry_when_present():

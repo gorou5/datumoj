@@ -13,7 +13,7 @@ from urllib.parse import urlencode, urljoin
 from datumoj.rikolto.core.contracts import CrawlContext, Crawler, FetchResult, FetchTask
 from datumoj.rikolto.core.models import FetchOutcome
 from datumoj.rikolto.parsers._zip import MAX_FILE_BYTES
-from datumoj.rikolto.parsers.estat_tables import LAYOUT_FORMATS, TableEntry
+from datumoj.rikolto.parsers.estat_tables import LAYOUT_FORMATS, LONG_FIELDS, TableEntry
 
 
 class EstatFilesCrawler(Crawler):
@@ -30,7 +30,9 @@ class EstatFilesCrawler(Crawler):
         for entry in entries[: ctx.limit]:
             query = urlencode({"statInfId": entry.stat_inf_id, "fileKind": LAYOUT_FORMATS[entry.layout][1]})
             url = urljoin(ctx.spec.base_url, f"/stat-search/file-download?{query}")
-            yield FetchTask(url=url, meta=entry.model_dump())
+            # 其他版式不带长表字段，meta（解析上下文指纹）和以前一样
+            exclude = None if entry.layout == "long_maikin" else set(LONG_FIELDS)
+            yield FetchTask(url=url, meta=entry.model_dump(mode="json", exclude=exclude))
 
     def classify(self, task: FetchTask, result: FetchResult) -> FetchOutcome | None:
         if (task.meta.get("layout") == "census2024_area_by_measure" and result.outcome is FetchOutcome.ok
