@@ -375,6 +375,9 @@ def test_consumer_config_matches_the_registry_and_needs_the_model_ceiling_for_th
     (consumer,) = config.consumers
     registered = sorted(path.stem for path in (ROOT / "sources").glob("*.yaml"))
     assert list(consumer.allowed_sources) == registered == list(consumer.models.authorized_sources)
+    # Noise sources stay authorized; matching alone skips them. Allowed plus excluded is still exactly the registry.
+    assert consumer.match_excluded_sources == ("eu-data-europa", "fr-data-gouv")
+    assert sorted({*consumer.allowed_sources, *consumer.match_excluded_sources}) == registered
     assert [o.value for o in consumer.accept_outflow] == ["raw_ok", "derived_only"]
     registry = load_registry(ROOT / "sources")
     demand = (ROOT / f"eval/eltiro/demands/{GDP}.yaml").read_bytes()

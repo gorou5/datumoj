@@ -43,7 +43,9 @@ MAX_K = 50
 # 1: implicit (keyword overlap without generic words or units); 2: generic-word list, unit ranking (WISTERIA-814);
 # 3: keyword-only deterministic hits are ranked by confidence (then preferred source, then series identity) before any
 # evidence is read and only the first MAX_K per indicator become records; the cut count goes into the reason (WISTERIA-907).
-MATCH_ALGORITHM = 3
+# 4: series whose dimensions conflict with the indicator's declared ones, and the consumer's match-excluded sources, are no
+# longer candidates (CHRYSANTHEMUM-402).
+MATCH_ALGORITHM = 4
 # Confidence added/removed when the demand unit and the profile unit are listed in units.py and agree/differ.
 UNIT_BONUS = 0.05
 # Codes are whole ASCII tokens containing digits or structured separators.
@@ -142,6 +144,12 @@ def _unit_adjustment(indicator, profile):
     if _profile_unit(profile).casefold() == wanted:
         return UNIT_BONUS, f"unit same +{UNIT_BONUS}"
     return -UNIT_BONUS, f"unit different -{UNIT_BONUS}"
+
+
+def _conflicts(indicator, profile):
+    """True only when the series has a declared dimension with another value; a missing dimension is no conflict."""
+    dimensions = profile.series.fixed_dimensions
+    return any(key in dimensions and dimensions[key] != value for key, value in indicator.dimensions.items())
 
 
 def _confidence(base, preferred, unit_delta):
@@ -330,7 +338,8 @@ def match_demand(
         if profile.generation != generation or key in seen:
             raise ValueError("invalid profile generation or duplicate identity")
         seen.add(key)
-        if profile.series.source_id in consumer.allowed_sources:
+        if (profile.series.source_id in consumer.allowed_sources
+                and profile.series.source_id not in consumer.match_excluded_sources):
             candidates.append(profile)
     candidates.sort(key=lambda p: series_key(p.series))
     history = {}
@@ -347,11 +356,15 @@ def match_demand(
     records, missing, evidence_cache = [], {}, {}
     indicator_codes = [_codes(q) for q in queries]
     indicator_words = [_keywords(q) for q in queries]
+    # Declared dimensions filter before any scoring, so a conflicting series takes no place in the recall or the cut.
+    eligible = [[n for n, p in enumerate(candidates) if not _conflicts(i, p)] for i in demand.indicators]
     vector_scores = [{} for _ in demand.indicators]
     if vectors is not None:
-        for index in range(len(demand.indicators)):
-            vector_scores[index] = _recall_scores(candidates, vectors[:len(candidates)],
-                                                  vectors[len(candidates) + index], k)
+        for index, allowed in enumerate(eligible):
+            recalled = _recall_scores([candidates[n] for n in allowed], [vectors[n] for n in allowed],
+                                      vectors[len(candidates) + index], k)
+            vector_scores[index] = {allowed[n]: score for n, score in recalled.items()}
+    eligible = [set(allowed) for allowed in eligible]
     # Pass 1 reads no evidence: per indicator the profiles that could become a record, with what decides their rank.
     # Each profile's keywords are cut once here (not once per indicator).
     hits = [[] for _ in demand.indicators]
@@ -360,6 +373,8 @@ def match_demand(
         profile_words = _keywords(texts[n])
         profile_codes = {c.code for c in profile.concept_ids}
         for index, indicator in enumerate(demand.indicators):
+            if n not in eligible[index]:
+                continue
             codes = indicator_codes[index]
             indicator_code = bool(profile.series.indicator_code and profile.series.indicator_code in codes)
             concept = bool(profile_codes & codes)

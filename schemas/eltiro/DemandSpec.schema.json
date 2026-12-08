@@ -603,6 +603,20 @@
           "maxItems": 256,
           "title": "Revision Chains",
           "type": "array"
+        },
+        "dimensions": {
+          "additionalProperties": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxProperties": 256,
+          "propertyNames": {
+            "maxLength": 256,
+            "minLength": 1
+          },
+          "title": "Dimensions",
+          "type": "object"
         }
       },
       "required": [
