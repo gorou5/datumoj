@@ -36,6 +36,7 @@
 ## 4. 执行中
 - 任务进展：`bin/orch list --project <项目名>`。
 - 每次尝试的证据包：调度器目录下 `results/<ID>/attempt_<N>/evidence.md`。人问为什么失败时，读它转述。
+- 任务的完成说明 `results/<ID>/summary.md` 随任务分支提交（`.gitignore` 只放行这一个文件，`results/` 下其他东西仍只留本机），审查靠它核对；里面不写本机绝对路径、账号或密钥。
 - 卡点（失败转 blocked、等人审查、合并被拦）都会出现在 `attention` 里，按 AGENT-GUIDE 的表格处理，每一步都要人说了才执行。
 - 计划要调整时：还没开始的任务直接改文件（调度器会同步）；已经 done 的任务不改，另开新任务。
 - 想法还没定、需要专家论证的，走议题：`bin/orch propose --project <项目名> --file <卡片>`，见 AGENT-GUIDE 第 4 节。
