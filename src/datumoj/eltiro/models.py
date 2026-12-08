@@ -179,6 +179,11 @@ class Indicator(_Model):
     revision_chains: Annotated[list[RevisionChain], Field(max_length=MAX_ITEMS)] = Field(
         default_factory=list, exclude_if=lambda chains: not chains,
     )
+    # Required series dimensions (e.g. flow: "M", partner: "842"), compared literally with SeriesIdentity.fixed_dimensions.
+    # Codes are the source's own and are strings (quote numbers in YAML). Left out of dumps when empty, as above.
+    dimensions: Annotated[dict[Label, Label], Field(max_length=MAX_ITEMS)] = Field(
+        default_factory=dict, exclude_if=lambda dimensions: not dimensions,
+    )
 
     @model_validator(mode="after")
     def _chain_members(self) -> Indicator:
@@ -598,6 +603,10 @@ class ConsumerConfig(_Model):
     models: ConsumerModelConfig
     max_active_demands: Annotated[int, Field(strict=True, ge=0)]
     max_calls_per_run: Annotated[int, Field(strict=True, ge=0, le=MAX_CALLS_PER_RUN)] = 0
+    # Allowed sources that matching skips (noise); authorization is unchanged. Left out of dumps when empty.
+    match_excluded_sources: Annotated[tuple[Source, ...], Field(max_length=MAX_ITEMS)] = Field(
+        default=(), exclude_if=lambda sources: not sources,
+    )
 
     @model_validator(mode="after")
     def _authorization(self) -> ConsumerConfig:
@@ -609,6 +618,9 @@ class ConsumerConfig(_Model):
             raise ValueError("duplicate outflow level")
         if not set(self.models.authorized_sources) <= set(self.allowed_sources):
             raise ValueError("model sources must be within allowed sources")
+        excluded = set(self.match_excluded_sources)
+        if len(excluded) != len(self.match_excluded_sources) or not excluded <= set(self.allowed_sources):
+            raise ValueError("match excluded sources must be unique allowed sources")
         return self
 
 

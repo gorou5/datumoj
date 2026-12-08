@@ -8,6 +8,8 @@ consumers:
   - id: example-analysis-site
     inbox: consumer/inbox
     outbox: consumer/outbox
+    # 匹配时跳过的噪声来源（目录条目占满前 50）：仍在 allowed_sources 里，授权不变（CHRYSANTHEMUM-402）。
+    match_excluded_sources: [eu-data-europa, fr-data-gouv]
     # 全部已注册来源（sources/*.yaml，按字典序）；tests/test_eltiro_cloud.py 核对它与注册表一致。
     allowed_sources:
       - eu-data-europa
