@@ -7,6 +7,7 @@ deterministic matching, confirmation, execution, packaging behind the license ga
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import importlib.util
 import json
@@ -590,6 +591,44 @@ def test_refresh_rematches_the_latest_generation_against_the_previous_one(
     assert "5189196607000" in values and not [value for value in values if value in text]
     assert str(tmp_path) not in text and str(ROOT) not in text and captured.err == ""
     assert not [value for value in qa_tests.ENV.values() if value != "s3" and value in text]
+
+
+def test_refresh_restores_the_previous_generation_after_raw_cleanup(two_generations, remote, cloud, tmp_path):
+    from datetime import UTC, datetime, timedelta
+
+    from datumoj.rikolto.core.manifest import SqliteManifest
+    from datumoj.rikolto.core.models import PublishState
+    from datumoj.rikolto.core.state import StateManager
+    from datumoj.rikolto.testing.samples import make_snapshot
+
+    source = tmp_path / "source"
+    registry = load_registry(ROOT / "sources")
+    specs = [registry.get(sid) for sid in REGISTERED]
+    previous = two_generations[-1]
+    manager = StateManager(remote, source, specs=specs)
+    manager.mark_raw(specs, datetime.now(UTC) - timedelta(hours=25))
+    # The next publication replaces one source's snapshot.
+    with contextlib.closing(SqliteManifest(source / "manifest.sqlite")) as manifest:
+        old = next(snap for snap in manifest.snapshots_for(IMF) if snap.sha256)
+        body = b"synthetic replacement of a published resource"
+        new = make_snapshot(IMF, url=old.resource_url, data=body, fetched_at=datetime.now(UTC),
+                            snapshot_id="synthetic-replacement")
+        path = source / "raw" / new.sha256[:2] / new.sha256
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(body)
+        manifest.record_snapshot(new)
+        # Only the previous generation still needs the replaced raw: the current one treats it as published history.
+        for snapshot in (old, new):
+            manifest.record_publish_state(snapshot.snapshot_id, PublishState.published)
+    latest = manager.push().generation
+    assert manager.retained_raw_estimate(specs, now=datetime.now(UTC)) == {
+        "objects": 1, "bytes": old.size, "unreadable": False}
+    report = manager.cleanup(specs, now=datetime.now(UTC), check=lambda: None, raw_enabled=True)
+    assert report["failures"] == 0
+    assert remote.get(f"raw/{old.sha256[:2]}/{old.sha256}") is not None
+    result = refresh_go(cloud, tmp_path, entries=None)
+    assert (result["exit_status"], result["error_code"]) == (0, None), result
+    assert (result["previous_generation"], result["generation"]) == (previous, latest)
 
 
 def test_refresh_without_a_list_still_reports_and_retries_without_alerts(two_generations, cloud, tmp_path):
