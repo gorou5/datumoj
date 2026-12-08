@@ -1000,9 +1000,9 @@ def test_gap_reports_and_scorer_state(pilot, gdp_run, v07_run):
     assert kinds["greece-deficit-revision-chain"] == {"deficit_pct_gdp": set(), "debt_eur": set(), "deficit_eur": set()}
     gold = [load_gold(GOLD / f"{name}.yaml") for name in reports]
     scored = score_matches(gold, records, load_thresholds(ROOT / "eval/eltiro/thresholds.yaml"))
-    # Gold for #002 and V07 was verified against R2 generation 92 (2026-12-01). Every candidate that is not rejected
-    # counts as a prediction, so precision stays far below the 0.95 threshold: 0.4 reports the score and does not gate on
-    # it (owner decision 2026-12-01); the scoring scope is a 0.5 item.
+    # Gold for #002 and V07 was verified against R2 generation 92 (2026-12-01). Predictions are the confirmed and
+    # automatically bound candidates, else each indicator's first one (CHRYSANTHEMUM-401). It still does not pass here
+    # (precision and recall below threshold); the report is not a gate (owner decision 2026-12-01).
     assert scored.overall.evaluated is True and scored.passed is False
     assert scored.overall.recall is not None and scored.overall.precision is not None
     # Which verified gold entries have exactly that series in the recorded samples (complete SeriesIdentity).
