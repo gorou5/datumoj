@@ -99,7 +99,9 @@ PILOTS = (GDP, V07, V13, MIRROR)
 COMTRADE_FILES = ((842, 156), (156, 842), (276, 251), (251, 276), (392, 410), (410, 392))
 ESTAT_FILES = {"000013168605": ("000013168605_jinsui_pref_population_2000-2020.xlsx", 4),
                "000031720773": ("000031720773_ecensus2016_t02_tokyo.csv", 1),
-               "000031721271": ("000031721271_ecensus2016_t02_osaka.csv", 1)}
+               "000031721271": ("000031721271_ecensus2016_t02_osaka.csv", 1),
+               "000032189776": ("000032189776_maikin_genkou.csv", 1),
+               "000031981250": ("000031981250_maikin_juurai.csv", 1)}
 POPULATION = "000013168605"
 # The gold entries (ids) the person confirms in each pilot: exactly gold's verified positives that the recorded
 # samples hold. #002's other six (OECD DEU/FRA/GBR) exist only in R2 generation 92, the OECD sample has JPN and USA.
@@ -141,7 +143,7 @@ def _wto_item(spec):
 
 
 def _estat_items(spec):
-    """The three recorded e-Stat files with the registered table entries as parser meta: {stat_inf_id: item}."""
+    """The five recorded e-Stat files with the registered table entries as parser meta: {stat_inf_id: item}."""
     out = {}
     for index, table in enumerate(spec.scope["tables"]):
         name, kind = ESTAT_FILES[table["stat_inf_id"]]
@@ -363,15 +365,16 @@ def test_generation_holds_every_recorded_source_from_the_real_parsers(m3):
 
 
 def test_estat_samples_hold_no_wage_table(m3):
-    # The three recorded e-Stat files (the census CSVs are parsed here but not written, see the docstring): population and
-    # the 2016 economic census only. No 毎月勤労統計 / 現金給与 anywhere, which is why #004 has nothing to bind.
+    # Five recorded e-Stat files; the census CSVs and (since CHRYSANTHEMUM-503) the two 毎月勤労統計 samples are parsed
+    # here but not written (see the docstring), so this checkpoint's generation still gives #004 nothing to bind.
     counts = {stat_inf_id: len(item[2].observations) for stat_inf_id, item in m3["estat"].items()}
-    assert counts == {POPULATION: 2016, "000031720773": 48350, "000031721271": 48350}
-    texts = {text for _, _, result in m3["estat"].values() for o in result.observations
-             for text in (o.survey, o.indicator) if text}
-    assert not any("毎月勤労" in text or "現金給与" in text for text in texts)
+    assert counts == {POPULATION: 2016, "000031720773": 48350, "000031721271": 48350,
+                      "000032189776": 15, "000031981250": 14}
+    wage = {stat_inf_id for stat_inf_id, (_, _, result) in m3["estat"].items() for o in result.observations
+            if any("毎月勤労" in text or "現金給与" in text for text in (o.survey, o.indicator) if text)}
+    assert wage == {"000032189776", "000031981250"}
     assert {o.survey for _, _, result in m3["estat"].values() for o in result.observations} == {
-        "人口推計", "平成28年経済センサス‐活動調査"}
+        "人口推計", "平成28年経済センサス‐活動調査", "毎月勤労統計調査"}
 
 
 # ---------------------------------------------------------------- matching and decisions

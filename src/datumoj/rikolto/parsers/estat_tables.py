@@ -9,12 +9,17 @@
 - ``census_area_by_measure``：経済センサス CSV。第 1 列是行号，表头里有列维度编码（经营组织 × 测度），
   数据行带地区码 ``ti.<5 位>`` 和产业码。
 - ``census2024_area_by_measure``：2024 甲調査表 1-1 XLSX，地区行包含五位代码与名称，三列原始测度。
+- ``long_maikin``：毎月勤労統計的累积长表 CSV（UTF-8 或 cp932）。全文约 400 万单元格，超过 ``tabular.MAX_CELLS``，
+  所以逐行流式读取、只留清单筛选出的月次行。文件里没有表题，用列名和 ``種別`` 的取值核对是不是清单指的文件。
 """
 
 from __future__ import annotations
 
+import csv
+import io
 import re
 import unicodedata
+from calendar import monthrange
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from datetime import date
@@ -23,10 +28,21 @@ from itertools import pairwise
 from typing import Annotated, Any, Literal
 from urllib.parse import parse_qs, urlsplit
 
+from openpyxl.utils import get_column_letter
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
 
 from datumoj.rikolto.core.contracts import ParseError, Parser, ParseResult
-from datumoj.rikolto.core.models import Chunk, Dataset, Document, Observation, Resource, Snapshot, Text, TimeGranularity
+from datumoj.rikolto.core.models import (
+    Chunk,
+    Dataset,
+    Document,
+    Observation,
+    Resource,
+    Snapshot,
+    Text,
+    TimeGranularity,
+    format_locator,
+)
 from datumoj.rikolto.parsers._zip import MAX_FILE_BYTES
 from datumoj.rikolto.reference.areas import lookup, normalize_area_label
 from datumoj.rikolto.tabular import RawCell, RawTable, read_csv, read_xlsx, sniff
@@ -35,8 +51,16 @@ LAYOUT_FORMATS: dict[str, tuple[str, int]] = {
     "wide_area_by_year": ("xlsx", 4),
     "census_area_by_measure": ("csv", 1),
     "census2024_area_by_measure": ("xlsx", 0),
+    "long_maikin": ("csv", 1),
 }
 """版式 → (文件内容应有的格式, e-Stat 下载用的 fileKind)。"""
+LONG_FIELDS = frozenset({"series_kind", "measure", "filters", "release_id", "released_at"})
+"""只有 long_maikin 用的清单字段。"""
+MAX_LONG_ROWS = 2000
+"""长表筛选后最多保留的月次行数（首版序列 1990 年起约 440 行）。"""
+_LONG_FILTERS = ("産業分類", "規模", "就業形態")
+_LONG_COLUMNS = ("種別", "年", "月", *_LONG_FILTERS)
+_MONTHS = frozenset(f"{m:02d}" for m in range(1, 13))
 _MEDIA_TYPES = {
     "csv": "text/csv",
     "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -57,19 +81,32 @@ class TableEntry(BaseModel):
     stat_inf_id: Annotated[str, Field(pattern=r"^[0-9]{12}$")]
     survey: Text
     title: Text
-    """文件里的表题须包含它（比较前做 NFKC、去空白、统一顿号和破折号）。"""
-    layout: Literal["wide_area_by_year", "census_area_by_measure", "census2024_area_by_measure"]
-    expected_area_level: Literal["prefecture", "municipality"]
+    """文件里的表题须包含它（比较前做 NFKC、去空白、统一顿号和破折号）。long_maikin 的文件没有表题，只作目录标题。"""
+    layout: Literal["wide_area_by_year", "census_area_by_measure", "census2024_area_by_measure", "long_maikin"]
+    expected_area_level: Literal["prefecture", "municipality", "national"]
     publisher: Text | None = None
     area_code: Annotated[str, Field(pattern=r"^[0-9]{5}$")] | None = None
-    """仅 census_area_by_measure 必须指定单一地区；另两种版式包含多个地区，不写。"""
+    """仅 census_area_by_measure 必须指定单一地区；其他版式不写。"""
+    series_kind: Text | None = None
+    """文件 ``種別`` 列的取值。"""
+    measure: Literal["現金給与総額"] | None = None
+    filters: dict[str, Text] | None = None
+    release_id: Text | None = None
+    released_at: date | None = None
+    """e-Stat 文件详情页的公开日；不是各月数值最初公布的日期（未知）。"""
 
     @model_validator(mode="after")
-    def _area_code_per_layout(self) -> TableEntry:
+    def _fields_per_layout(self) -> TableEntry:
         if (self.layout == "census_area_by_measure") != (self.area_code is not None):
             raise ValueError("census_area_by_measure 必须写 area_code，其他版式不能写")
-        if (self.layout == "census2024_area_by_measure") != (self.expected_area_level == "municipality"):
-            raise ValueError("census2024_area_by_measure 的地区层级须为 municipality，其他版式须为 prefecture")
+        level = {"census2024_area_by_measure": "municipality", "long_maikin": "national"}.get(self.layout, "prefecture")
+        if self.expected_area_level != level:
+            raise ValueError(f"{self.layout} 的地区层级须为 {level}")
+        present = {name for name in LONG_FIELDS if getattr(self, name) is not None}
+        if present != (LONG_FIELDS if self.layout == "long_maikin" else set()):
+            raise ValueError(f"long_maikin 必须写 {sorted(LONG_FIELDS)}，其他版式不能写")
+        if self.filters is not None and set(self.filters) != set(_LONG_FILTERS):
+            raise ValueError(f"filters 必须正好是 {_LONG_FILTERS}")
         return self
 
 
@@ -152,9 +189,10 @@ class _Obs:
     def __call__(self, key: str, cell: RawCell, **kw: Any) -> Observation:
         value, note = _value(cell)
         notes = [n for n in (note, kw.pop("note", None)) if n]
+        kw.setdefault("granularity", TimeGranularity.year)
         return Observation(
             **self.base, obs_id=f"{self.stat_inf_id}:{key}", locator=cell.locator, value=value,
-            note="; ".join(notes) or None, granularity=TimeGranularity.year, **kw,
+            note="; ".join(notes) or None, **kw,
         )
 
 
@@ -380,10 +418,85 @@ def _census2024_area_by_measure(
     return out, []
 
 
+# ---------- long_maikin ----------
+
+
+def _long_table(reader: Any, entry: TableEntry) -> list[RawTable]:
+    """逐行筛选；返回只含表头和保留行的表，单元格的行号和定位符仍指向原文件。"""
+
+    def cells(number: int, values: Sequence[str]) -> tuple[RawCell, ...]:
+        return tuple(
+            RawCell(number, col, raw, format_locator({"cell": f"{get_column_letter(col)}{number}", "row": number}))
+            for col, raw in enumerate(values, 1)
+        )
+
+    header = next(reader, [])
+    wanted = (*_LONG_COLUMNS, entry.measure)
+    if any(header.count(name) != 1 for name in wanted):
+        raise ParseError(f"long_maikin_header: 表头里须各有一列 {wanted}")
+    at = {name: header.index(name) for name in wanted}
+    kept = [cells(1, header)]
+    seen: set[tuple[str, str]] = set()
+    for number, row in enumerate(reader, 2):
+        if not row:
+            continue
+        if len(row) != len(header):
+            raise ParseError(f"long_maikin_row: 第 {number} 行的列数和表头不一致")
+        # 原文的産業分類带尾随空格（``TL  ``）
+        if any(row[at[name]].strip() != entry.filters[name] for name in _LONG_FILTERS) or row[at["月"]] not in _MONTHS:
+            continue
+        if row[at["種別"]] != entry.series_kind:
+            raise ParseError(f"long_maikin_kind: 第 {number} 行的種別和清单的 {entry.series_kind!r} 不一致")
+        period = (row[at["年"]], row[at["月"]])
+        if not re.fullmatch(r"(19|20)[0-9]{2}", period[0]):
+            raise ParseError(f"long_maikin_row: 第 {number} 行的年份认不出")
+        if period in seen:
+            raise ParseError(f"long_maikin_duplicate: 第 {number} 行的年月重复")
+        if len(seen) >= MAX_LONG_ROWS:
+            raise ParseError(f"long_maikin_too_many_rows: 筛选后超过 {MAX_LONG_ROWS} 行")
+        seen.add(period)
+        kept.append(cells(number, row))
+    return [RawTable(tuple(kept), None, None, ())]
+
+
+def _read_long(data: bytes, entry: TableEntry) -> list[RawTable]:
+    # utf-8-sig 兼容有无 BOM；解不开从头按 cp932 重读
+    for encoding in ("utf-8-sig", "cp932"):
+        try:
+            with io.TextIOWrapper(io.BytesIO(data), encoding=encoding, newline="") as text:
+                return _long_table(csv.reader(text, strict=True), entry)
+        except UnicodeDecodeError:
+            continue
+        except csv.Error as exc:
+            raise ParseError(f"long_maikin_row: CSV 结构损坏：{exc}") from None
+    raise ParseError("long_maikin_decode: 按 UTF-8 和 CP932 都无法解码")
+
+
+def _long_maikin(tables: list[RawTable], snapshot: Snapshot, entry: TableEntry) -> tuple[list[Observation], list[str]]:
+    header, *rows = tables[0].rows
+    at = {cell.raw: i for i, cell in enumerate(header)}
+    make = _Obs(snapshot, entry)
+    out: list[Observation] = []
+    for row in rows:
+        label_year, label_month = row[at["年"]].raw, row[at["月"]].raw
+        year, month = int(label_year), int(label_month)
+        # obs_id、指标、维度、单位在现行和従来两个文件里的构成相同；区分靠 table_key 和发布标识，不把種別放进 dims。
+        out.append(make(
+            f"{entry.measure}:{':'.join(entry.filters[name] for name in _LONG_FILTERS)}:{label_year}-{label_month}",
+            row[at[entry.measure]], indicator=entry.measure, area_code="00000", area_label="全国",
+            time_start=date(year, month, 1), time_end=date(year, month, monthrange(year, month)[1]),
+            time_label=f"{label_year}年{label_month}月", granularity=TimeGranularity.month, unit="JPY",
+            dims={name: entry.filters[name] for name in _LONG_FILTERS},
+            release_id=entry.release_id, released_at=entry.released_at,
+        ))
+    return out, []
+
+
 _CONVERTERS: dict[str, Callable[[list[RawTable], Snapshot, TableEntry], tuple[list[Observation], list[str]]]] = {
     "wide_area_by_year": _wide_area_by_year,
     "census_area_by_measure": _census_area_by_measure,
     "census2024_area_by_measure": _census2024_area_by_measure,
+    "long_maikin": _long_maikin,
 }
 
 
@@ -408,10 +521,13 @@ class EstatTableParser(Parser):
             raise ParseError("经济普查单文件超过 25 MiB")
         fmt = LAYOUT_FORMATS[entry.layout][0]
         try:
-            actual = sniff(data)
-            if actual != fmt:
-                raise ParseError(f"版式 {entry.layout} 要求 {fmt} 文件，内容是 {actual}")
-            tables = read_xlsx(data) if fmt == "xlsx" else [read_csv(data)]
+            if entry.layout == "long_maikin":
+                tables = _read_long(data, entry)
+            else:
+                actual = sniff(data)
+                if actual != fmt:
+                    raise ParseError(f"版式 {entry.layout} 要求 {fmt} 文件，内容是 {actual}")
+                tables = read_xlsx(data) if fmt == "xlsx" else [read_csv(data)]
         except ParseError:
             raise
         except Exception as exc:  # 不可信的字节交给第三方读取器，任何失败都算输入损坏
@@ -434,7 +550,11 @@ class EstatTableParser(Parser):
                 raise ParseError("统计表观测值没有时间标签，无法确定统计期间")
             earliest, latest = earliest_observation.time_label, latest_observation.time_label
             dataset_key = f"{snapshot.source_id}:{entry.stat_inf_id}"
-            title_cell = _title_cell(tables, entry)
+            if entry.layout == "long_maikin":  # 文件里没有表题：目录条目指向原文表头行
+                header = tables[0].rows[0]
+                title_cell = RawCell(1, 1, ",".join(c.raw for c in header), format_locator({"row": 1}))
+            else:
+                title_cell = _title_cell(tables, entry)
             dataset = Dataset(
                 dataset_key=dataset_key,
                 source_id=snapshot.source_id,
@@ -445,6 +565,7 @@ class EstatTableParser(Parser):
                     f"地区层级：{entry.expected_area_level}"
                 ),
                 publisher=entry.publisher,
+                published_at=entry.released_at,
                 url=snapshot.resource_url,
                 tags=[entry.survey],
                 extras={

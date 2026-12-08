@@ -27,6 +27,10 @@ XLSX = (FIXTURES / "000013168605_jinsui_pref_population_2000-2020.xlsx").read_by
 TOKYO = (FIXTURES / "000031720773_ecensus2016_t02_tokyo.csv").read_bytes()
 OSAKA = (FIXTURES / "000031721271_ecensus2016_t02_osaka.csv").read_bytes()
 URLS = {XLSX_ID: DOWNLOAD.format(XLSX_ID, 4), TOKYO_ID: DOWNLOAD.format(TOKYO_ID, 1), OSAKA_ID: DOWNLOAD.format(OSAKA_ID, 1)}
+GENKOU_ID, JUURAI_ID = "000032189776", "000031981250"
+GENKOU = (FIXTURES / "000032189776_maikin_genkou.csv").read_bytes()
+JUURAI = (FIXTURES / "000031981250_maikin_juurai.csv").read_bytes()
+URLS |= {GENKOU_ID: DOWNLOAD.format(GENKOU_ID, 1), JUURAI_ID: DOWNLOAD.format(JUURAI_ID, 1)}
 
 # 录制时的响应头：CSV 头写 UTF-8（实际 cp932），东京和大阪的下载名都是 02000.csv
 CSV_HEADERS = {"Content-Type": "text/csv;charset=UTF-8", "Content-Disposition": "attachment; filename*=UTF-8''02000.csv"}
@@ -38,6 +42,8 @@ def _routes(tokyo: bytes = TOKYO) -> dict[str, FakeResponse]:
         URLS[XLSX_ID]: FakeResponse(200, XLSX, XLSX_HEADERS),
         URLS[TOKYO_ID]: FakeResponse(200, tokyo, CSV_HEADERS),
         URLS[OSAKA_ID]: FakeResponse(200, OSAKA, CSV_HEADERS),
+        URLS[GENKOU_ID]: FakeResponse(200, GENKOU, CSV_HEADERS),
+        URLS[JUURAI_ID]: FakeResponse(200, JUURAI, CSV_HEADERS),
     }
 
 
@@ -109,7 +115,8 @@ class TestEstatTableParserContract(ParserSuite):
 def test_plan_follows_manifest_and_file_kind():
     ctx = CrawlContext(spec=SPEC, manifest=FakeManifest(), raw=FakeRawStore(), now=T0)
     tasks = list(EstatFilesCrawler().plan(ctx))
-    assert [t.url for t in tasks] == [URLS[XLSX_ID], URLS[TOKYO_ID], URLS[OSAKA_ID]]  # XLSX 用 fileKind=4
+    assert [t.url for t in tasks] == [  # XLSX 用 fileKind=4
+        URLS[i] for i in (XLSX_ID, TOKYO_ID, OSAKA_ID, GENKOU_ID, JUURAI_ID)]
     for task, entry in zip(tasks, SPEC.scope["tables"], strict=True):
         assert {k: v for k, v in task.meta.items() if v is not None} == entry
     limited = CrawlContext(spec=SPEC, manifest=FakeManifest(), raw=FakeRawStore(), now=T0, limit=1)
