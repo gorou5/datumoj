@@ -274,7 +274,10 @@ def test_temporal_operations_calendar_windows_forward_references_and_binary_chai
     assert values["delta", 2020] == 2 and values["growth", 2020] == 100
     assert values["average", 2020] == 3 and values["corr", 2020] == 1
     assert values["twice", 2020] == 4 and values["ratio", 2020] == 2
-    assert values["mirror", 2020] == values["residual", 2020] == 1
+    assert values["residual", 2020] == 1
+    # mirror_diff pairs by reporter and partner (CHRYSANTHEMUM-304): these series have no partner dimension.
+    assert values["mirror", 2020] is None
+    assert "partner_unmapped" in {g["reason"] for g in _gaps if g["symbol"] == "mirror"}
     assert values["delta", 2022] is None  # Do not bridge the absent 2021.
     assert values["average", 2022] is None and values["corr", 2022] is None
     row = next(r for r in rows if r["symbol"] == "twice" and r["period"].year == 2020)
@@ -474,3 +477,91 @@ def test_checked_reads_and_run_sequence_use_the_batch_timeout_and_a_timeout_stil
     with pytest.raises(ExecutionError):  # the public boundary maps the timeout to its fixed error
         run(tmp_path, registry)
     assert len(timeouts) == before + 1 and timeouts[-1] == BATCH_QUERY_TIMEOUT_S  # validate hit the timeout
+
+
+def trade(reporter, partner, value, flow, *, release="R1", released_at=date(2026, 1, 1), **dims):
+    """One 2020 row of a bilateral series; one table per reporter, partner None leaves the dimension out."""
+    return observation(value, table=f"t{reporter}", release=release, released_at=released_at, indicator="Trade",
+                       indicator_code=flow, area_code=reporter, obs_id="-".join([reporter, flow, *dims.values()]),
+                       snapshot_sha256=sha(f"{reporter}-{release}-{value}".encode()),
+                       dims=dims | ({} if partner is None else {"partner": partner}))
+
+
+def mirrored(tmp_path, publications, *, scheme="UN-Comtrade", revisions="latest", extra=(), call=execute_demand):
+    """Confirm every published series (flow X: exports, M: imports) and run mirror = exports - imports."""
+    store, _ = seed(tmp_path, publications, metadata={"area_code_scheme": None})
+    publish(store)
+    with SQLiteMatchStore(tmp_path) as matches:
+        for row in {(o.table_key, o.indicator_code, json.dumps(o.dims)): o for b in publications for o in b}.values():
+            matches.put(make_match(
+                indicator_key="exports" if row.indicator_code == "X" else "imports", confirmation="confirmed",
+                series=make_series(table_key=row.table_key, indicator="Trade", indicator_code=row.indicator_code,
+                                   fixed_dimensions=row.dims),
+                evidence=[{"profile_field": "series", "source_id": "intl-wdi", "snapshot_sha256": "ab" * 32,
+                           "locator": "row=1"}]))
+    demand = make_demand(
+        entities={"countries": ["JPN", "USA"]}, revisions=revisions, align={"keys": ["year", "source"]},
+        # The concept names the series (matching must propose them); only the confirmed ones bind.
+        indicators=[{"key": "exports", "concept": "Trade"}, {"key": "imports", "concept": "Trade"}],
+        operations=[{"id": "mirror", "op": "mirror_diff", "left": "exports", "right": "imports"}, *extra])
+    registry = FakeRegistry([make_spec("intl-wdi", **({"scope": {"area_code_scheme": scheme}} if scheme else {}))])
+    record = call(demand, data_root=tmp_path, registry=registry, consumer=consumer(("intl-wdi",)), generation_token=None)
+    rows, citations, gaps = outputs(tmp_path, record)
+    return [r for r in rows if r["symbol"] == "mirror"], citations, {g["reason"] for g in gaps if g["symbol"] == "mirror"}
+
+
+def test_mirror_pairs_swapped_reporter_and_partner_and_names_the_partner(tmp_path):
+    rows, citations, gaps = mirrored(tmp_path, [[trade("392", "842", "100", "X")], [trade("842", "392", "60", "M")]])
+    assert [(r["country"], r["value"]) for r in rows] == [("JPN", Decimal(40))] and not gaps
+    assert [json.loads(s)["fixed_dimensions"]["partner"] for s in json.loads(rows[0]["series"])] == ["842", "392"]
+    cited = next(c for c in citations if c["citation_id"] == rows[0]["citation_id"])
+    assert cited["steps"][-1]["details"] == {"reporter": "JPN", "partner": "USA"}
+
+
+@pytest.mark.parametrize("left,right,scheme,reason", [
+    ("USA", "JPN", None, "partner_unmapped"),  # codes that detection would read are still not read without a declaration
+    ("840", "392", "UN-Comtrade", "partner_unmapped"),  # ISO's USA is not Comtrade's
+    (None, "392", "UN-Comtrade", "partner_unmapped"),
+    ("842", None, "UN-Comtrade", "partner_unmapped"),
+    ("842", "410", "UN-Comtrade", "alignment_missing"),  # the USA reports another partner
+    ("410", "392", "UN-Comtrade", "alignment_missing"),  # no rows of the partner as reporter
+])
+def test_mirror_without_a_pair_is_an_empty_row_and_a_gap(tmp_path, left, right, scheme, reason):
+    # Without a declaration the areas must be ISO ones to be read at all.
+    reporters = ("392", "842") if scheme else ("JPN", "USA")
+    publications = [[trade(reporters[0], left, "100", "X")], [trade(reporters[1], right, "60", "M")]]
+    rows, _, gaps = mirrored(tmp_path, publications, scheme=scheme)
+    assert [(r["country"], r["value"]) for r in rows] == [("JPN", None)]
+    assert {"partner_unmapped", "alignment_missing"} & gaps == {reason}
+
+
+@pytest.mark.parametrize("side", ["X", "M"])
+def test_mirror_refuses_two_series_on_either_side(tmp_path, side):
+    exports = [trade("392", "842", "100", "X")] + ([trade("392", "842", "1", "X", cmd="other")] if side == "X" else [])
+    imports = [trade("842", "392", "60", "M")] + ([trade("842", "392", "2", "M", cmd="other")] if side == "M" else [])
+    # executor._execute: the public boundary replaces every failure with one message.
+    with pytest.raises(ExecutionError, match="ambiguous mirror alignment"):
+        mirrored(tmp_path, [exports, imports], call=executor._execute)
+
+
+@pytest.mark.parametrize("revisions,extra,expected", [
+    # latest: the newest release of each side, even one published after the left side's.
+    ("latest", [{"id": "revision", "op": "revision_diff", "input": "imports"}], [("L1", Decimal(30))]),
+    # all: per left release the newest release published not after it.
+    ("all", [], [("L1", Decimal(40))]),
+])
+def test_mirror_selects_one_release_per_side(tmp_path, revisions, extra, expected):
+    publications = [[trade("392", "842", "100", "X", release="L1", released_at=date(2026, 2, 1))],
+                    [trade("842", "392", "60", "M", release="R1", released_at=date(2026, 1, 1))],
+                    [trade("842", "392", "70", "M", release="R2", released_at=date(2026, 3, 1))]]
+    rows, _, _ = mirrored(tmp_path, publications, revisions=revisions, extra=extra)
+    assert [(r["release_id"], r["value"]) for r in rows] == expected
+
+
+def test_mirror_cannot_order_undated_releases_of_two_sides(tmp_path):
+    # No source release at all (Comtrade without getDA): versions are told apart by snapshot and carry no date.
+    publications = [[trade("392", "842", "100", "X", release=None, released_at=None)],
+                    [trade("842", "392", "60", "M", release=None, released_at=None)],
+                    [trade("842", "392", "70", "M", release=None, released_at=None)]]
+    with pytest.raises(ExecutionError, match="ambiguous mirror alignment"):
+        mirrored(tmp_path, publications, revisions="all", call=executor._execute)

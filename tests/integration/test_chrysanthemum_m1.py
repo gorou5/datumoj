@@ -328,7 +328,8 @@ def test_gdp_units_spread_local_currency_and_dollars(gdp):
 def test_trade_mirror_loses_the_usa_import_side(mirror):
     # Fixed by CHRYSANTHEMUM-303 (the name is the one the 901 record cites): UN Comtrade writes the USA as 842, not ISO's
     # 840, and the source declared no area scheme, so the USA-reporter series was dropped (`unknown_area_scheme`). It
-    # declares UN-Comtrade now and both sides are read. mirror_gap is still empty: the two reporters do not align (304).
+    # declares UN-Comtrade now and both sides are read. Fixed by CHRYSANTHEMUM-304: Japan's exports to the USA pair with
+    # the USA's imports from Japan, and mirror_gap holds the difference under Japan.
     _, summary, _, data, _ = mirror
     rows, gaps, _ = _read_run(data, summary["demands"][0]["confirmed_run"]["run_id"])
     values = {(r["symbol"], r["country"], r["period"].year): r["value"] for r in rows if r["symbol"] != "mirror_gap"}
@@ -336,16 +337,17 @@ def test_trade_mirror_loses_the_usa_import_side(mirror):
                       ("exports_usd", "JPN", 2023): Decimal(151444555666),
                       ("imports_usd", "USA", 2022): Decimal(150777888999),
                       ("imports_usd", "USA", 2023): Decimal(153222111444)}
-    assert all(r["value"] is None for r in rows if r["symbol"] == "mirror_gap")
+    assert {(r["country"], r["period"].year): r["value"] for r in rows if r["symbol"] == "mirror_gap"} == {
+        ("JPN", 2022): Decimal(-2666666666), ("JPN", 2023): Decimal(-1777555778)}
     reasons = {(g["symbol"], g["reason"]) for g in gaps}
-    assert ("mirror_gap", "alignment_missing") in reasons
+    assert not {reason for symbol, reason in reasons if symbol == "mirror_gap"}
     assert "unknown_area_scheme" not in {reason for _, reason in reasons}
 
 
 def test_mirror_difference_does_not_align_two_reporters_even_when_both_are_read(cloud_run):
-    # CONTROL (a test-only copy of #003 for Japan - Korea, both ISO codes, from the recorded pair files). Finding
-    # (executor, blocks the point of #003 on its own): a two-input operation joins on the country of the observation,
-    # exports are Japan's rows and imports the other reporter's, so mirror_gap never finds its partner row.
+    # CONTROL (a test-only copy of #003 for Japan - Korea, both ISO codes, from the recorded pair files). Fixed by
+    # CHRYSANTHEMUM-304 (the name is the one the 901 record cites): a two-input operation joined on the country of the
+    # observation, so mirror_gap never found the other reporter's row. mirror_diff now swaps reporter and partner.
     demand = yaml.safe_load((DEMANDS / f"{MIRROR}.yaml").read_text(encoding="utf-8"))
     demand["entities"] = {"countries": ["JPN", "KOR"]}
     entries = [_entry(MIRROR, "exports_usd", COMTRADE, "X", reporter="392", partner="410"),
@@ -354,10 +356,13 @@ def test_mirror_difference_does_not_align_two_reporters_even_when_both_are_read(
     assert result["exit_status"] == 0
     rows, gaps, _ = _read_run(data, summary["demands"][0]["confirmed_run"]["run_id"])
     assert {(r["symbol"], r["country"]) for r in rows if r["value"] is not None} == {
-        ("exports_usd", "JPN"), ("imports_usd", "KOR")}
+        ("exports_usd", "JPN"), ("imports_usd", "KOR"), ("mirror_gap", "JPN")}
+    values = {(r["symbol"], r["period"].year): r["value"] for r in rows}
     gap_rows = [r for r in rows if r["symbol"] == "mirror_gap"]
-    assert len(gap_rows) == 2 and all(r["value"] is None for r in gap_rows)
-    assert ("mirror_gap", "alignment_missing") in {(g["symbol"], g["reason"]) for g in gaps}
+    assert len(gap_rows) == 2 and {r["country"] for r in gap_rows} == {"JPN"}
+    assert all(r["value"] == values["exports_usd", r["period"].year] - values["imports_usd", r["period"].year]
+               for r in gap_rows)
+    assert not [g for g in gaps if g["symbol"] == "mirror_gap"]
 
 
 def _imf_deficit_2009(rows, symbol):
