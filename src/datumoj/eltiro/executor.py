@@ -389,7 +389,7 @@ def _one_release(cells, *, not_after=None):
     Latest release of one series (or declared chain). With ``not_after`` (the left cell, revisions "all") the latest one
     not published after it. Anything that cannot be decided is an error, never a silent pick.
     """
-    if len(cells) == 1:
+    if len(cells) == 1 and not_after is None:
         return cells[0]
     if len({c.series if c.chain is None else c.chain for c in cells}) != 1:
         raise ExecutionError("ambiguous mirror alignment")

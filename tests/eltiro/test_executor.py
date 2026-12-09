@@ -558,6 +558,14 @@ def test_mirror_selects_one_release_per_side(tmp_path, revisions, extra, expecte
     assert [(r["release_id"], r["value"]) for r in rows] == expected
 
 
+def test_mirror_all_skips_a_single_release_published_after_the_left(tmp_path):
+    # One right release only, newer than the left one: nothing to pair with, not a pick from the future.
+    publications = [[trade("392", "842", "100", "X", release="L1", released_at=date(2026, 1, 10))],
+                    [trade("842", "392", "60", "M", release="R1", released_at=date(2026, 2, 10))]]
+    rows, _, gaps = mirrored(tmp_path, publications, revisions="all")
+    assert [(r["release_id"], r["value"]) for r in rows] == [("L1", None)] and "alignment_missing" in gaps
+
+
 def test_mirror_cannot_order_undated_releases_of_two_sides(tmp_path):
     # No source release at all (Comtrade without getDA): versions are told apart by snapshot and carry no date.
     publications = [[trade("392", "842", "100", "X", release=None, released_at=None)],
