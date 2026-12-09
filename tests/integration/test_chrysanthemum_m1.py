@@ -280,13 +280,16 @@ def test_japan_monthly_earnings_runs_empty_and_delivers_an_empty_package(v13):
     assert f"## {ESTAT}" not in notice
 
 
-def test_japan_monthly_earnings_cannot_be_confirmed_through_the_cloud_list(cloud_run):
-    # Finding (scripts/eltiro_cloud.py, blocks 902 for #004): a confirmation entry needs a non-empty indicator_code, and
-    # the 毎月勤労統計 series has none. No list can name it, so eltiro-run never confirms or runs #004 on it.
+def test_japan_monthly_earnings_is_confirmed_through_the_cloud_list_by_a_null_code(cloud_run):
+    # Fixed by CHRYSANTHEMUM-403: the 毎月勤労統計 series has no indicator code, and an entry says so with null.
     filters = {"産業分類": "TL", "規模": "T", "就業形態": "0"}
-    for code, error in ((None, "invalid_bindings"), ("現金給与総額", "bindings_unmatched")):
-        result, *_, out = cloud_run(V13, [_entry(V13, "cash_earnings_jpy", ESTAT, code, **filters)])
-        assert (result["exit_status"], result["error_code"]) == (1, error) and not out.exists()
+    result, summary, *_ = cloud_run(V13, [_entry(V13, "cash_earnings_jpy", ESTAT, None, **filters)])
+    assert (result["exit_status"], result["error_code"]) == (0, None) and result["confirmed"] == 2
+    (binding,) = summary["demands"][0]["bindings"]
+    assert binding["indicator_code"] is None and binding["candidates_hit"] == 2
+    # A name in place of the missing code still names nothing.
+    result, *_, out = cloud_run(V13, [_entry(V13, "cash_earnings_jpy", ESTAT, "現金給与総額", **filters)])
+    assert (result["exit_status"], result["error_code"]) == (1, "bindings_unmatched") and not out.exists()
 
 
 def test_gap_reports_name_what_is_missing(mirror, v13):

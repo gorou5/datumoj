@@ -293,7 +293,12 @@ def _entry(demand=GDP, code="NGDPD", tail="dimensions: {}", anchor=""):
     _entry(tail=""),  # no dimensions
     _entry(tail="dimensions: {}, extra: 1"),
     _entry(tail="dimensions: {COUNTRY: 1}"),
-    _entry(code="null"),
+    _entry(code='""'),
+    _entry(code="1"),
+    _entry(code="false"),
+    _entry(code="[]"),
+    _entry(code="x" * 201),
+    _entry().replace("indicator_code: NGDPD, ", ""),  # the key itself is required, even to say null
     _entry(demand="other-demand"),
     _entry(anchor="&a ") + "\n- *a",
 ])
@@ -309,6 +314,14 @@ def test_duplicate_entries_are_refused(cloud, data, tmp_path):
     folder, good = _lists(tmp_path)
     (folder / "dup.yaml").write_text(yaml.safe_dump({"bindings": [good, dict(good)]}), encoding="utf-8")
     assert go(cloud, data, tmp_path, bindings=folder / "dup.yaml", bindings_dir=folder)["error_code"] == "invalid_bindings"
+
+
+def test_null_code_entry_names_no_series_that_has_a_code(cloud, data, tmp_path):
+    folder, good = _lists(tmp_path)
+    (folder / "null.yaml").write_text(yaml.safe_dump({"bindings": [{**good, "indicator_code": None}]}), encoding="utf-8")
+    result = go(cloud, data, tmp_path, bindings=folder / "null.yaml", bindings_dir=folder)
+    assert (result["exit_status"], result["error_code"]) == (1, "bindings_unmatched")
+    assert result["runs"] == 0 and not (tmp_path / "out").exists()
 
 
 def test_rejected_intake_is_a_result_not_a_failure(cloud, data, tmp_path):
