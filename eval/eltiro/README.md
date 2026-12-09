@@ -30,6 +30,13 @@ V13 的期间、事业所范围和 #003 的国家对、期间是本任务起草�
 不能假定 WTO 有等价双边序列，不能假定 ILO/OECD 工资有同样调查范围。
 不存在的候选要从正例删除并记录缺口，不通过放松口径让它成立。
 
+## 云端确认名单
+
+`bindings/*.yaml` 是 `scripts/eltiro_cloud.py --bindings` 读的名单：顶层只有 `bindings` 列表，每条恰好含
+`demand`、`indicator`、`source_id`、`indicator_code`、`dimensions` 五个键。
+没有指标代码的序列（如 #004 的毎月勤労統計）写 `indicator_code: null`：只匹配指标代码为空的序列，
+不是通配，也不同于上面 gold 里表示“代码未证实”的 null；空字符串仍然报错。
+
 ## 匹配计算
 
 ```python

@@ -104,7 +104,8 @@ def load_bindings(value, bindings_dir, demand_ids):
     for entry in entries:
         dimensions = entry.get("dimensions") if isinstance(entry, dict) else None
         if (not isinstance(entry, dict) or set(entry) != BINDING_KEYS
-                or not all(text(entry[key]) for key in BINDING_KEYS - {"dimensions"})
+                or not all(text(entry[key]) for key in BINDING_KEYS - {"dimensions", "indicator_code"})
+                or not (entry["indicator_code"] is None or text(entry["indicator_code"]))  # null: series without a code
                 or not isinstance(dimensions, dict) or len(dimensions) > 16
                 or not all(text(k) and text(v) for k, v in dimensions.items())
                 or entry["demand"] not in demand_ids):
@@ -117,7 +118,10 @@ def load_bindings(value, bindings_dir, demand_ids):
 
 
 def hit(record, entry):
-    """A candidate is the listed one when key, source and code are equal and every listed dimension is equal."""
+    """A candidate is the listed one when key, source and code are equal and every listed dimension is equal.
+
+    A null code is not a wildcard: ``None`` equals only the ``None`` of a series that has no indicator code.
+    """
     series = record.series
     return ((record.indicator_key, series.source_id, series.indicator_code)
             == (entry["indicator"], entry["source_id"], entry["indicator_code"])
