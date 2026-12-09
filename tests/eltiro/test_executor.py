@@ -318,6 +318,21 @@ def test_source_declared_eurostat_geo_maps_el_to_grc_and_not_gr(tmp_path, code, 
         assert not rows and "no_matching_observations" in {g["reason"] for g in gaps}
 
 
+@pytest.mark.parametrize("scheme,codes,country,kept", [
+    ("UN-Comtrade", ("842", "840"), "USA", "842"),  # 840 is ISO's USA, not Comtrade's
+    ("JP-estat-area", ("00000", "13000"), "JPN", "00000"),  # a prefecture is never read as the country
+])
+def test_source_declared_area_scheme_reads_only_its_own_country_code(tmp_path, scheme, codes, country, kept):
+    rows_in = [observation(str(n), area_code=code, obs_id=code) for n, code in enumerate(codes, 1)]
+    store, _ = seed(tmp_path, [rows_in], metadata={"area_code_scheme": None})
+    publish(store)
+    registry = FakeRegistry([make_spec("intl-wdi", scope={"area_code_scheme": scheme})])
+    demand = make_demand(entities={"countries": [country]},
+                         indicators=[{"key": "gdp", "concept": "NY.GDP.MKTP.CD", "unit": "USD"}])
+    rows, _, gaps = outputs(tmp_path, run(tmp_path, registry, demand))
+    assert [(r["country"], r["value"]) for r in rows] == [(country, Decimal(codes.index(kept) + 1))] and not gaps
+
+
 def test_model_suggested_scale_is_not_source_confirmation(tmp_path):
     store, registry = seed(tmp_path, [[observation()]])
     publish(store)

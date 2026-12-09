@@ -26,6 +26,7 @@ license:
 # 文件再订正时公开时间会变，要同时改 release_id 和 released_at，按新发布入库。
 scope:
   raw_retention_days: 2
+  area_code_scheme: JP-estat-area
   tables:
     - stat_inf_id: "000013168605"
       survey: 人口推計

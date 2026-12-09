@@ -6,7 +6,8 @@ def test_crosswalk_complete_bijective_and_leading_zeroes():
     assert len(ROWS) == 249
     assert {r[1] for r in ROWS} == ISO_ALPHA3
     for scheme, mapping in BY_SCHEME.items():
-        assert len(mapping) == len(set(mapping.values())) == 249
+        # JP-estat-area holds the one nationwide code; every other scheme covers all of ISO 3166-1.
+        assert len(mapping) == len(set(mapping.values())) == (1 if scheme == "JP-estat-area" else 249)
         for code, alpha3 in mapping.items():
             assert country(code, scheme) == alpha3
     assert country("004", "ISO3166-1-numeric") == "AFG"
@@ -36,3 +37,25 @@ def test_eurostat_geo_is_declared_only_and_maps_el_uk_but_not_gr_gb_or_aggregate
     assert detect_scheme(["DE", "FR"], []) == "ISO3166-1-alpha2"
     assert detect_scheme(["EL", "DE"], []) is None
     assert detect_scheme(["EL"], ["Eurostat-geo"]) == "Eurostat-geo"
+
+
+def test_un_comtrade_is_iso_numeric_with_its_own_codes_replacing_the_iso_ones():
+    own = {"842": "USA", "251": "FRA", "757": "CHE", "699": "IND", "579": "NOR"}
+    assert {c: country(c, "UN-Comtrade") for c in own} == own
+    assert [country(c, "UN-Comtrade") for c in ("840", "250", "756", "356", "578")] == [None] * 5
+    assert [country(c, "UN-Comtrade") for c in ("392", "410", "156", "276")] == ["JPN", "KOR", "CHN", "DEU"]
+    # The parser writes str(int): no leading zeroes, and nothing is padded or stripped on lookup.
+    assert country("36", "UN-Comtrade") == "AUS" and country("036", "UN-Comtrade") is None
+    # World (0) and "Other Asia, nes" (490) are not countries; 490 is not guessed to be TWN.
+    assert [country(c, "UN-Comtrade") for c in ("0", "490")] == [None] * 2
+    iso = {str(int(code)): alpha3 for code, alpha3 in BY_SCHEME["ISO3166-1-numeric"].items()}
+    assert {alpha3 for code, alpha3 in iso.items() if BY_SCHEME["UN-Comtrade"].get(code) != alpha3} == set(own.values())
+    assert detect_scheme(["392", "842"], []) is None  # declared only
+    assert detect_scheme(["392", "842"], ["UN-Comtrade"]) == "UN-Comtrade"
+
+
+def test_jp_estat_area_maps_only_the_nationwide_code():
+    assert country("00000", "JP-estat-area") == "JPN"
+    assert [country(c, "JP-estat-area") for c in ("13000", "01000", "13101", "000001", "0", "JPN", "392")] == [None] * 7
+    assert detect_scheme(["00000"], []) is None
+    assert detect_scheme(["00000", "13000"], ["JP-estat-area"]) == "JP-estat-area"
