@@ -265,6 +265,21 @@ BY_SCHEME = {scheme: {row[n]: row[1] for row in ROWS} for n, scheme in enumerate
 EUROSTAT_GEO = "Eurostat-geo"
 BY_SCHEME[EUROSTAT_GEO] = {
     {"GR": "EL", "GB": "UK"}.get(alpha2, alpha2): alpha3 for alpha2, alpha3 in BY_SCHEME["ISO3166-1-alpha2"].items()}
+# UN Comtrade reporterCode / partnerCode: ISO numeric except the codes below, where the ISO code is not mapped. Keys have
+# no leading zeroes because the Comtrade parser writes str(int) (Australia is "36"). Declared only, never auto-detected.
+# Comtrade areas that are not an ISO country code (groups, "nes" areas, former states) are not mapped.
+UN_COMTRADE = "UN-Comtrade"
+_COMTRADE_CODES = {  # source of each: UN Comtrade reference table Reporters.json
+    "USA": "842",  # Reporters.json (includes Puerto Rico and US Virgin Islands); ISO 840
+    "FRA": "251",  # Reporters.json (includes Monaco); ISO 250
+    "CHE": "757",  # Reporters.json; ISO 756
+    "IND": "699",  # Reporters.json; ISO 356
+    "NOR": "579",  # Reporters.json; ISO 578
+}
+BY_SCHEME[UN_COMTRADE] = {_COMTRADE_CODES.get(alpha3, str(int(numeric))): alpha3 for _, alpha3, numeric in ROWS}
+# e-Stat area codes: only the nationwide 00000 is a country. Prefecture and municipality codes stay regions.
+JP_ESTAT_AREA = "JP-estat-area"
+BY_SCHEME[JP_ESTAT_AREA] = {"00000": "JPN"}
 
 # National currency (ISO 4217) by ISO alpha-3, today's currency only (no history). Euro area as of 2026-01-01 (21 members,
 # Bulgaria joined then), then the other OECD members, accession candidates and G20 partners. A country not listed here

@@ -21,6 +21,7 @@ license:
   verified_at: null
 scope:
   raw_retention_days: 2
+  area_code_scheme: UN-Comtrade
   pairs: [[842, 156], [276, 251], [392, 410], [392, 842]]
   start_year: 2015
   end_year: 2024

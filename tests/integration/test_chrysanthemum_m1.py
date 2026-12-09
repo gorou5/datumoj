@@ -266,18 +266,17 @@ def test_demand_as_written_is_refused_naming_every_no_outflow_source(request, fi
 
 
 def test_japan_monthly_earnings_runs_empty_and_delivers_an_empty_package(v13):
-    # Finding (area scheme, blocks #004): 503's series carry area_code "00000" and neither jp-estat-files nor its datasets
-    # declare an area scheme, so the executor drops the whole confirmed series (`unknown_area_scheme`). The values are in
-    # the generation, yet the run is empty and the "conclusion" is a package without a single row.
-    assert v13["rows"] == []
+    # Fixed by CHRYSANTHEMUM-303 (the name is the one the 901 record cites): 503's area_code "00000" had no declared
+    # scheme, so the series was dropped (`unknown_area_scheme`) and an empty package delivered. jp-estat-files now
+    # declares JP-estat-area: the months are read as JPN, and the license refuses the package.
+    assert _by_release_month(v13["rows"], "cash_earnings_jpy") == {
+        (release, month): Decimal(value) for key, release in ((GENKOU, GENKOU_ID), (JUURAI, JUURAI_ID))
+        for month, value in WAGES[key].items()}
+    assert {r["country"] for r in v13["rows"]} == {"JPN"}
     assert {(g["symbol"], g["reason"]) for g in v13["gaps"]} == {
-        ("cash_earnings_jpy", "unknown_area_scheme"), ("cash_earnings_jpy", "entity_unavailable"),
         # OECD has no wage sample: the second source the demand asks for is a gap, not a substitute.
-        ("cash_earnings_jpy", "insufficient_sources"), ("revision_delta", "no_aligned_inputs")}
-    kind, path = v13["gate"]
-    table, notice = _open_package(path)
-    assert kind == "delivered" and table.num_rows == 0 and table.column_names == _fields(V13)
-    assert f"## {ESTAT}" not in notice
+        ("cash_earnings_jpy", "insufficient_sources")}
+    assert v13["gate"] == ("refused", "no_outflow", [ESTAT])
 
 
 def test_japan_monthly_earnings_is_confirmed_through_the_cloud_list_by_a_null_code(cloud_run):
@@ -327,17 +326,20 @@ def test_gdp_units_spread_local_currency_and_dollars(gdp):
 
 
 def test_trade_mirror_loses_the_usa_import_side(mirror):
-    # Finding (area scheme, blocks #003): UN Comtrade writes the USA as 842, which is not the ISO 3166 numeric code (840),
-    # and no area scheme is declared for the source. The confirmed USA-reporter series is dropped as a whole
-    # (`unknown_area_scheme`): only Japan's exports are in the run, and mirror_gap has nothing to subtract.
+    # Fixed by CHRYSANTHEMUM-303 (the name is the one the 901 record cites): UN Comtrade writes the USA as 842, not ISO's
+    # 840, and the source declared no area scheme, so the USA-reporter series was dropped (`unknown_area_scheme`). It
+    # declares UN-Comtrade now and both sides are read. mirror_gap is still empty: the two reporters do not align (304).
     _, summary, _, data, _ = mirror
     rows, gaps, _ = _read_run(data, summary["demands"][0]["confirmed_run"]["run_id"])
     values = {(r["symbol"], r["country"], r["period"].year): r["value"] for r in rows if r["symbol"] != "mirror_gap"}
     assert values == {("exports_usd", "JPN", 2022): Decimal(148111222333),
-                      ("exports_usd", "JPN", 2023): Decimal(151444555666)}
+                      ("exports_usd", "JPN", 2023): Decimal(151444555666),
+                      ("imports_usd", "USA", 2022): Decimal(150777888999),
+                      ("imports_usd", "USA", 2023): Decimal(153222111444)}
     assert all(r["value"] is None for r in rows if r["symbol"] == "mirror_gap")
     reasons = {(g["symbol"], g["reason"]) for g in gaps}
-    assert {("imports_usd", "unknown_area_scheme"), ("mirror_gap", "alignment_missing")} <= reasons
+    assert ("mirror_gap", "alignment_missing") in reasons
+    assert "unknown_area_scheme" not in {reason for _, reason in reasons}
 
 
 def test_mirror_difference_does_not_align_two_reporters_even_when_both_are_read(cloud_run):
@@ -396,7 +398,7 @@ AREA = {"scheme": "test-only-area", "code": "00000"}
 
 
 def _area_declared(registry):
-    """CONTROL ONLY: the real sources, with jp-estat-files declaring the area scheme it lacks today."""
+    """CONTROL ONLY: the real sources, with jp-estat-files declaring a test-only scheme instead of its own."""
     consumers = yaml.safe_load((ROOT / "eval/eltiro/consumers-cloud.yaml").read_text(encoding="utf-8"))["consumers"]
     specs = {sid: registry.get(sid) for sid in consumers[0]["allowed_sources"]}
     specs[ESTAT] = specs[ESTAT].model_copy(update={"scope": {**specs[ESTAT].scope, "area_code_scheme": AREA["scheme"]}})
@@ -404,7 +406,7 @@ def _area_declared(registry):
 
 
 def _earnings_control(cloud_run, registry, chain):
-    """#004 with the area readable (as a region, since no scheme maps 00000 to JPN), with or without a declared chain."""
+    """#004 with the area asked for as a region (test-only scheme), with or without a declared chain."""
     demand = (_declared(V13, "cash_earnings_jpy", [{"source_id": ESTAT, "table_key": t} for t in (JUURAI, GENKOU)])
               if chain else yaml.safe_load((DEMANDS / f"{V13}.yaml").read_text(encoding="utf-8")))
     demand["entities"] = {"regions": [AREA]}
@@ -421,7 +423,7 @@ def _by_release_month(rows, symbol):
 
 
 def test_control_japan_monthly_earnings_with_the_area_readable(earnings, cloud_run, registry):
-    # CONTROL: what lies behind the area finding, on the synthetic months.
+    # CONTROL: the revision chain on the synthetic months (the area finding in front of it was fixed by 303).
     expected = {(release, month): Decimal(value) for key, release in ((GENKOU, GENKOU_ID), (JUURAI, JUURAI_ID))
                 for month, value in WAGES[key].items()}
     assert _by_release_month(earnings["rows"], "cash_earnings_jpy") == expected
@@ -437,7 +439,7 @@ def test_control_japan_monthly_earnings_with_the_area_readable(earnings, cloud_r
 
 
 # ---------------------------------------------------------------- package columns (201) and notice (202)
-# Three demands are refused and #004's package is empty. The controls below show the package's shape; none is a conclusion.
+# All four demands are refused (#004 since 303 reads it). The controls below show the package's shape; none is a conclusion.
 
 
 def _fields(demand_id):
@@ -471,7 +473,8 @@ def test_control_trade_mirror_columns_and_notice(mirror, registry):
     assert {"reporter", "partner", "valuation"} <= set(table.column_names)
     rows = table.to_pylist()
     assert {(r["reporter"], r["partner"]) for r in rows if r["exports_usd"] is not None} == {("392", "842")}
-    assert all(r["imports_usd"] is None for r in rows)  # the dropped USA side
+    # Fixed by CHRYSANTHEMUM-303 (was: every imports_usd empty, the USA side dropped).
+    assert {(r["reporter"], r["partner"]) for r in rows if r["imports_usd"] is not None} == {("842", "392")}
     # Finding: the Comtrade identity carries no valuation, so the column the demand wants for CIF/FOB is always empty.
     assert {r["valuation"] for r in rows} == {None}
     assert f"## {COMTRADE}" in notice and registry.get(COMTRADE).license.attribution in notice
@@ -521,8 +524,8 @@ def test_every_summary_passes_the_value_check(request, offline, fixture):
     # Finding (101, by design): only numbers of 7 digits or more are searched. V07's percentages and the six-digit yen of
     # #004 cannot be seen by it; there the whitelist is the only guard. So #004 has no needle at all.
     assert bool(needles) is (fixture != "v13")
-    # Independent of the check: no value of five digits or more of the demand's run (for #004, whose run is empty, of
-    # the wages in the generation) is a number of the summary.
+    # Independent of the check: no value of five digits or more of the demand's run (for #004, run outside the cloud
+    # script, of the wages in the generation) is a number of the summary.
     if fixture == "v13":
         values = {str(v) for months in WAGES.values() for v in months.values()}
     else:
