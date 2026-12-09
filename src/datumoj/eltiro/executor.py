@@ -98,6 +98,7 @@ class Cell:
     chain: int | None = None  # index of the declared revision chain this series belongs to
     linked: bool = False  # set by revision_diff: this result belongs to the chain, not to its own series
     fingerprint: tuple = ()  # what "unchanged since the previous release" compares
+    partner: str | None = None  # alpha-3 of the "partner" dimension; None: no such dimension or not mappable
 
 
 def _member(series):
@@ -228,6 +229,8 @@ def _fetch(demand, record, profile, reader, catalog, registry, tables, gaps):
     if not desired:
         _gap(gaps, symbol, "area_unmapped")
         return []
+    # A partner code is read in the declared scheme only: one detected from the reporter codes would be a guess.
+    partner = country(series.fixed_dimensions.get("partner"), detect_scheme([], declared))
     start, end = _bounds(demand.period)
     where = [f"source_id = {_literal(series.source_id)}", f"table_key = {_literal(series.table_key)}",
              f"indicator = {_literal(series.indicator)}",
@@ -295,7 +298,7 @@ def _fetch(demand, record, profile, reader, catalog, registry, tables, gaps):
                                identity.release_id or identity.snapshot_sha256, row["released_at"], position,
                                row["unit"], value, citation,
                                None if "scale" in profile.model_generated_fields else profile.scale, row["note"],
-                               chain=chain, fingerprint=(series_key(series), ref, signature)))
+                               chain=chain, fingerprint=(series_key(series), ref, signature), partner=partner))
     if not output:
         _gap(gaps, symbol, "no_matching_observations")
     return output
@@ -325,7 +328,7 @@ def _at_time(items, anchor, period):
     return selected[0]
 
 
-def _derived(operation, anchor, inputs, demand, gaps, *, absent=False):
+def _derived(operation, anchor, inputs, demand, gaps, *, absent=False, details=None):
     reason = None
     if absent:
         reason = "incomplete_window"
@@ -355,7 +358,7 @@ def _derived(operation, anchor, inputs, demand, gaps, *, absent=False):
         for step in cell.steps:
             steps[json.dumps(step, sort_keys=True)] = step
     chain[operation.id] = operation
-    step = {"operation": operation.model_dump(mode="json"), "details": calculation.details}
+    step = {"operation": operation.model_dump(mode="json"), "details": {**calculation.details, **(details or {})}}
     if reason:
         step["reason"] = reason
     steps[json.dumps(step, sort_keys=True)] = step
@@ -371,13 +374,81 @@ def _derived(operation, anchor, inputs, demand, gaps, *, absent=False):
     return replace(anchor, value=None if reason else calculation.value, citation=citation, unit=unit, scale=scale,
                    steps=tuple(steps.values()),
                    spread_range=Decimal(calculation.details["range"]) if not reason and "range" in calculation.details
-                   else None, note=anchor.note)
+                   else None, note=anchor.note,
+                   partner=anchor.partner if all(c.partner == anchor.partner for c in inputs) else None)
+
+
+def _pair_result(cell, anchor, other):
+    # A two-input result is identified by its pair of series, never by the left input's chain.
+    return replace(cell, series=json.dumps([anchor.series, other.series], ensure_ascii=False), chain=None, linked=False)
+
+
+def _one_release(cells, *, not_after=None):
+    """The release one side of a mirror pair contributes; None when every one is newer than ``not_after``.
+
+    Latest release of one series (or declared chain). With ``not_after`` (the left cell, revisions "all") the latest one
+    not published after it. Anything that cannot be decided is an error, never a silent pick.
+    """
+    if len(cells) == 1:
+        return cells[0]
+    if len({c.series if c.chain is None else c.chain for c in cells}) != 1:
+        raise ExecutionError("ambiguous mirror alignment")
+    # position counts the releases of one table only: across a chain or across the two sides only the date orders.
+    dated = not_after is not None or len({c.series for c in cells}) > 1
+    if dated and any(c.released_at is None for c in (*cells, *([not_after] if not_after else []))):
+        raise ExecutionError("ambiguous mirror alignment")
+    if not_after is not None:
+        cells = [c for c in cells if c.released_at <= not_after.released_at]
+        if not cells:
+            return None
+
+    def order(cell):
+        return (cell.released_at, cell.position) if dated else cell.position
+
+    latest = max(map(order, cells))
+    selected = [c for c in cells if order(c) == latest]
+    if len(selected) != 1:
+        raise ExecutionError("ambiguous mirror alignment")
+    return selected[0]
+
+
+def _mirror(operation, left, right, demand, gaps):
+    """A reporting partner B (left) pairs with B reporting partner A (right); the result stays under A."""
+    slots = defaultdict(list)
+    for cell in left:
+        slots[(cell.entity, cell.partner, _join_key(cell, demand)[1:])].append(cell)
+    output = []
+    for (entity, partner, key), anchors in slots.items():
+        reporting, candidates = [], []
+        if partner is not None:
+            if len({c.series if c.chain is None else c.chain for c in anchors}) != 1:
+                raise ExecutionError("ambiguous mirror alignment")
+            if demand.revisions == "latest":
+                anchors = [_one_release(anchors)]
+            reporting = [c for c in right if c.entity == ("country", partner) and _join_key(c, demand)[1:] == key]
+            candidates = [c for c in reporting if entity == ("country", c.partner)]
+        for anchor in anchors:
+            other = (_one_release(candidates, not_after=anchor if demand.revisions == "all" else None)
+                     if candidates else None)
+            if other is None:
+                if partner is None or (not candidates and any(c.partner is None for c in reporting)):
+                    _gap(gaps, operation.id, "partner_unmapped", country=entity[1], period=anchor.period.isoformat())
+                else:
+                    _gap(gaps, operation.id, "alignment_missing")
+                output.append(_derived(operation, anchor, [anchor], demand, gaps, absent=True))
+                continue
+            cell = _derived(operation, anchor, [anchor, other], demand, gaps,
+                            details={"reporter": entity[1], "partner": partner})
+            output.append(replace(_pair_result(cell, anchor, other), partner=partner))
+    return output
 
 
 def _operate(operation, columns, demand, gaps):
     first = columns[operation_inputs(operation)[0]]
     output = []
     op = operation.op
+    if op == "mirror_diff":
+        return _mirror(operation, first, columns[operation.right], demand, gaps)
     for anchor in first:
         if op == "rescale":
             output.append(_derived(operation, anchor, [anchor], demand, gaps))
@@ -421,10 +492,7 @@ def _operate(operation, columns, demand, gaps):
                 else:
                     inputs, absent = [anchor, other], False
                 cell = _derived(operation, anchor, inputs, demand, gaps, absent=absent)
-                # A two-input result is identified by its pair of series, never by the left input's chain.
-                cell = replace(cell, series=json.dumps([anchor.series, other.series], ensure_ascii=False),
-                               chain=None, linked=False)
-                output.append(cell)
+                output.append(_pair_result(cell, anchor, other))
     return output
 
 
