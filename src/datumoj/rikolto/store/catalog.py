@@ -187,6 +187,14 @@ class SqliteCatalogStore:
                      _norm_text(resource.license) or "未知", ContentState.catalog_only.value, resource.model_dump_json()),
                 )
 
+    def delete_dataset(self, dataset_key: str) -> None:
+        """Drop one dataset with its resources and search entry; a missing key is a no-op."""
+        with self._tx() as db:
+            db.execute("DELETE FROM catalog_fts WHERE rowid IN (SELECT seq FROM datasets WHERE dataset_key=?)",
+                       (dataset_key,))
+            db.execute("DELETE FROM resources WHERE dataset_key=?", (dataset_key,))
+            db.execute("DELETE FROM datasets WHERE dataset_key=?", (dataset_key,))
+
     def get_dataset(self, dataset_key: str) -> Dataset | None:
         row = self._db.execute("SELECT dataset_json FROM datasets WHERE dataset_key=?", (dataset_key,)).fetchone()
         return None if row is None else Dataset.model_validate_json(row[0])
