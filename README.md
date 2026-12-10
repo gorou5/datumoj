@@ -49,7 +49,7 @@ python tests/validate_schemas.py
 
 ```
 ├── README.md / AGENTS.md / CONTRIBUTING.md / SECURITY.md / CODE_OF_CONDUCT.md
-├── CLAUDE.md           # 调度器（orchestrator）协作约定，内部工作流
+├── CLAUDE.md           # 内部工作流约定（代码任务交给交付机器人）
 ├── src/datumoj/rikolto/ # Rikolto Python 包：core / crawlers / parsers / index / store / eval / admin / mcp_server
 ├── sources/            # 数据源描述（YAML）：eGov 法令・e-Stat・JMA・政府统计门户等
 ├── schemas/            # 内部数据契约（*.schema.json）＋注册层描述标准（registry/）
@@ -65,7 +65,7 @@ python tests/validate_schemas.py
 - 人类协作者：读 [CONTRIBUTING.md](CONTRIBUTING.md)，从分支 + Pull Request 开始。
 - AI coding agent：先读 [AGENTS.md](AGENTS.md)，遵守修改范围、安全边界与报告格式。
 - 新数据源提案：用 `.github/ISSUE_TEMPLATE/new-data-source.md` 模板。
-- 内部任务调度（orchestrator）工作流见 [CLAUDE.md](CLAUDE.md) 与 `docs/SETUP.md`、`docs/PLANNING.md`；任务文件在 `.orch/tasks/`，不进 git。
+- 内部代码任务交给交付机器人，工作流见 [CLAUDE.md](CLAUDE.md) 与 `docs/PLANNING.md`。
 
 ## 当前阶段
 
