@@ -1,6 +1,6 @@
 {
   "_说明": "plan/index.html 的“版本路线图”和“里程碑”两节由本文件渲染。由主对话在节点上更新，调度器派出的任务 agent 不改本文件。status 只有对应的 PR 已合并进 main 才能写 done（IVY 期间直接推送 main，pr 为 null）。规则见 CLAUDE.md 与 docs/PLAN.md 第 8.1 节。",
-  "updated": "2026-12-06",
+  "updated": "2026-12-10",
   "versions": [
     {
       "version": "0.1",
@@ -396,8 +396,19 @@
       "date": "2026-12-06",
       "tag": null,
       "pr": null,
-      "summary": "2026-12-06 认领开工，15 个任务；101（摘要白名单与不含数值检查）、202（署名与许可通知）已合进 feature/chrysanthemum。检查点 901 通过后向 main 提 PR。",
+      "summary": "2026-12-06 认领开工。原 15 个任务与 901 发现后补的 303、304、403 都已完成，随检查点 PR #236 进 main；#236 的 CodeRabbit 评论另开 104、105、404、405（计划 PR #237），正在 feature/chrysanthemum 上跑。之后做 H2、H2b 与真实验收 902。",
       "acceptance": null
+    },
+    {
+      "version": "CHRYSANTHEMUM",
+      "id": "C1",
+      "title": "离线检查点 901 进 main",
+      "status": "done",
+      "date": "2026-12-10",
+      "tag": null,
+      "pr": 236,
+      "summary": "901 离线检查点通过，发现的 B1–B3（地区码体系、mirror_diff 对齐、indicator_code: null）由 303、304、403 修好，随 #236 于 2026-12-10 合并进 main。真实验收 902 要等 H2（cloud-run 开 WTO、eltiro-run）和 H2b 确认名单。",
+      "acceptance": "docs/acceptance/chrysanthemum.md"
     }
   ]
 }
