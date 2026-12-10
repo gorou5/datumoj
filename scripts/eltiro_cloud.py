@@ -59,7 +59,7 @@ ELTIRO_STATE = ("eltiro", "consumer")
 # scan is a tripwire for what the whitelist lets through and cannot see small values such as a percentage.
 MIN_VALUE_DIGITS = 7
 # ASCII boundaries on purpose: ``\w`` also takes kanji and kana, which would hide a number written next to them.
-NUMBER_TOKEN = re.compile(r"(?<![0-9A-Za-z_.])\d+(?:\.\d+)?(?![0-9A-Za-z_])")
+NUMBER_TOKEN = re.compile(r"(?<![0-9A-Za-z_.])\d+(?:\.\d+)?(?:[eE][+-]?\d+)?(?![0-9A-Za-z_])")
 SUMMARY_LEAK = "summary_has_observation_value"
 MAX_NEEDLE_ROWS = 10**7
 
@@ -462,7 +462,7 @@ def execute(root, ids, sources, bindings, output, generation, mark, counts, mode
                                            consumers=consumers, demands=demands)
                 except LicenseGateError as exc:
                     counts["refused"] += 1
-                    gate.update(status="refused", code=exc.code, sources=list(exc.sources))
+                    gate.update(status="refused", **json.loads(json.dumps(exc.public())))
                 else:
                     ok, reason, others = upload_decision(levels, delivery["row_count"])
                     gate.update(status="passed", row_count=delivery["row_count"], file_count=delivery["file_count"],

@@ -869,3 +869,10 @@ def test_validation_failure_reports_fields_and_unit_without_input(cloud, data, t
     assert (result["error_code"], result["error_type"]) == ("restore_failed", "ValidationError")
     assert result["error_fields"] == ["unit:int_parsing"] and result["error_unit"] == "intl-oecd/gdp"
     assert "secret-value-123" not in json.dumps(result)
+
+
+@pytest.mark.parametrize("written", ["6e9", "6.0E+9", "6E9"])
+def test_summary_check_reads_exponent_numbers(cloud, written):
+    with pytest.raises(cloud.Failure, match=cloud.SUMMARY_LEAK):
+        cloud.check_summary(f'{{"reporter": "{written}"}}', {"6000000000"})
+    cloud.check_summary(f'{{"reporter": "x{written}"}}', {"6000000000"})  # identifier boundaries still hold

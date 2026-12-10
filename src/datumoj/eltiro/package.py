@@ -399,7 +399,7 @@ def package_run(run_id, *, data_root, registry, consumers, demands):
         rows, index, summary = check_rows(rows, citations, registry=registry, demand=demand, consumer=consumer,
                                           audit=sanitizations)
     except LicenseGateError as exc:
-        _audit(root, run_id, {"status": "blocked", "code": exc.code, "sources": exc.sources})
+        _audit(root, run_id, {"status": "blocked", **exc.public()})
         raise
     # Executor ids contain hyphens; OutputManifest keys are Symbol identifiers.
     # Assign stable bundle-local references without changing the input run format.
@@ -499,7 +499,7 @@ def package_run(run_id, *, data_root, registry, consumers, demands):
         _publish(root, path.parent, run_id, contents)
         return {"path": path, **counts}
     except LicenseGateError as exc:
-        _audit(root, run_id, {"status": "blocked", "code": exc.code, "sources": exc.sources})
+        _audit(root, run_id, {"status": "blocked", **exc.public()})
         raise
     finally:
         if lock is not None:

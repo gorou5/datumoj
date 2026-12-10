@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unicodedata
+from collections import defaultdict
 from decimal import Decimal
 
 from datumoj.eltiro.models import MAX_LABEL_LENGTH, CitationEntry, LicenseSummary
@@ -25,10 +26,19 @@ RAW_TEXT = ("series", "note")
 class LicenseGateError(ValueError):
     """Public diagnostics contain only a fixed code and validated source ids."""
 
-    def __init__(self, code: str, sources=()):
+    def __init__(self, code: str, sources=(), violations=None):
         self.code = code
         self.sources = tuple(sorted(set(sources)))
+        # Every violated code with its sources, so one run names them all; ``code``/``sources`` stay the first.
+        self.violations = {c: tuple(sorted(set(s))) for c, s in (violations or {code: sources}).items()}
         super().__init__(code)
+
+    def public(self) -> dict:
+        """code and sources; ``violations`` only when more than one code was violated (older readers see no change)."""
+        out = {"code": self.code, "sources": self.sources}
+        if len(self.violations) > 1:
+            out["violations"] = self.violations
+        return out
 
 
 def source_level(registry, source_id):
@@ -102,7 +112,10 @@ def check_rows(rows, citations, *, registry, demand, consumer, audit=None):
         index[key] = citation
     if violations:
         first = violations[0][0]
-        raise LicenseGateError(first, {s for c, s in violations if c == first})
+        grouped = defaultdict(set)
+        for c, s in violations:
+            grouped[c].add(s)
+        raise LicenseGateError(first, grouped[first], dict(grouped))
     summary = LicenseSummary(outflow=max(levels.values(), key=_RANK.__getitem__) if levels else Outflow.no_outflow,
                              by_source=dict(sorted(levels.items())))
     return clean, index, summary
