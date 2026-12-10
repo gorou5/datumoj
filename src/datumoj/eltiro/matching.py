@@ -45,7 +45,8 @@ MAX_K = 50
 # evidence is read and only the first MAX_K per indicator become records; the cut count goes into the reason (WISTERIA-907).
 # 4: series whose dimensions conflict with the indicator's declared ones, and the consumer's match-excluded sources, are no
 # longer candidates (CHRYSANTHEMUM-402).
-MATCH_ALGORITHM = 4
+# 5: unit ranking agrees on the unit as written or as the country's national currency (CHRYSANTHEMUM-404).
+MATCH_ALGORITHM = 5
 # Confidence added/removed when the demand unit and the profile unit are listed in units.py and agree/differ.
 UNIT_BONUS = 0.05
 # Codes are whole ASCII tokens containing digits or structured separators.
@@ -130,6 +131,16 @@ def _listed_unit(profile):
     return confirmed and without_country != unit and (source, unit.partition(" ×10^")[0]) in UNIT_CODES
 
 
+def _unit_codes(profile):
+    """The casefolded codes a demand unit may agree with: read by the country (XDC) and as written.
+
+    A demand that names the currency itself ("JPY", "USD") still agrees with a series read as XDC.
+    """
+    as_written = canonical_unit(profile.series.source_id, profile.unit,
+                                scale_confirmed=profile.scale.multiplier is not None)
+    return {c.strip().casefold() for c in (_profile_unit(profile), as_written)}
+
+
 def _unit_adjustment(indicator, profile):
     """(+/- confidence, reason) from the explicit unit table only; an unlisted unit is never inferred from its wording.
 
@@ -141,7 +152,7 @@ def _unit_adjustment(indicator, profile):
     wanted = indicator.unit.strip().casefold()
     if wanted not in _UNIT_CODES or not _listed_unit(profile):
         return 0.0, None
-    if _profile_unit(profile).casefold() == wanted:
+    if wanted in _unit_codes(profile):
         return UNIT_BONUS, f"unit same +{UNIT_BONUS}"
     return -UNIT_BONUS, f"unit different -{UNIT_BONUS}"
 
@@ -160,11 +171,7 @@ def _confidence(base, preferred, unit_delta):
 def _compatibility(indicator, profile, official):
     unit = "unknown"
     if indicator.unit is not None and profile.unit is not None:
-        # A demand that names the currency itself ("JPY") still agrees with a series read as XDC.
-        as_written = canonical_unit(profile.series.source_id, profile.unit,
-                                    scale_confirmed=profile.scale.multiplier is not None)
-        codes = {c.strip().casefold() for c in (_profile_unit(profile), as_written)}
-        unit = "same" if indicator.unit.strip().casefold() in codes else "different"
+        unit = "same" if indicator.unit.strip().casefold() in _unit_codes(profile) else "different"
     return Compatibility(unit=unit, methodology="same" if official else "unknown",
                          survey="same" if official else "unknown")
 

@@ -134,8 +134,8 @@ def test_keywords_are_cut_once_per_profile_and_once_per_indicator(tmp_path, read
     assert len(calls) == 40 + 2  # profiles + indicators (it was profiles x indicators + indicators)
 
 
-def test_algorithm_version_is_four():
-    assert matching_module.MATCH_ALGORITHM == 4  # 402: the dimension filter changes which candidates exist
+def test_algorithm_version_is_five():
+    assert matching_module.MATCH_ALGORITHM == 5  # 404: the unit score agrees with the unit as written too
 
 
 def test_cut_order_is_score_then_preferred_source_then_series_identity(tmp_path, reads, monkeypatch):
