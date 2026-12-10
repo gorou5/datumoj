@@ -13,13 +13,13 @@
 | H2 合并 | CHRYSANTHEMUM 已合进 `main` | 待填 |
 | H2 授权 | `cloud-run`、`eltiro-run` 每次运行前由项目负责人逐次授权，主对话执行；两个工作流不同时跑 | 待填 |
 | H2b 确认名单 | #003、#004 现在没有确认名单，确认后运行和闸门不会执行。要在新画像上核实候选、建确认名单（`eval/eltiro/bindings/` 下的新文件，4 个需求写在一份里）并合进 `main` | 待填 |
-| B1 | Comtrade 的 `842`、毎月勤労統計的 `00000` 认不出地区码体系，整条序列丢弃（`unknown_area_scheme`）：#003 缺进口一侧，#004 全空 | **901 发现，写本文件时代码仍如此** |
-| B2 | `mirror_diff` 按观测的国家对齐，出口行和进口行配不上：#003 镜像差全空 | **901 发现，写本文件时代码仍如此** |
-| B3 | 确认名单要求非空 `indicator_code`，毎月勤労統計没有代码：**#004 现在建不出确认名单** | **901 发现，写本文件时代码仍如此** |
+| B1 | Comtrade 的 `842`、毎月勤労統計的 `00000` 认不出地区码体系，整条序列丢弃（`unknown_area_scheme`）：#003 缺进口一侧，#004 全空 | 901 发现；**已修**（303、304、403，同一检查点 PR） |
+| B2 | `mirror_diff` 按观测的国家对齐，出口行和进口行配不上：#003 镜像差全空 | 901 发现；**已修**（303、304、403，同一检查点 PR） |
+| B3 | 确认名单要求非空 `indicator_code`，毎月勤労統計没有代码：#004 当时建不出确认名单（403 后可写 `indicator_code: null`） | 901 发现；**已修**（303、304、403，同一检查点 PR） |
 
-“代码仍如此”指写本文件时的分支头是 901 的合并（64633d3），之后没有修复提交。901 建议修掉 B1–B3 再做 902。不修就跑，#003、#004 达不到计划第 3 节第 7 条；是否仍然要跑由项目负责人决定，决定记在这里：**待填**。
+本骨架写于 901 合并（64633d3）时，那时 B1–B3 都还在。之后 303（地区码体系）、304（`mirror_diff` 互换对齐）、403（名单允许 `indicator_code: null`）已修好并随检查点 PR 进 `main`；修复只有离线测试，真实代次上的效果由本次验收确认。
 
-B3 未修时，名单里**不要写任何 #004 条目**：一条对不上，整次运行就以 `invalid_bindings` 或 `bindings_unmatched` 失败。
+#004 的名单条目写 `indicator_code: null`（空字符串仍报错）；一条对不上，整次运行就以 `invalid_bindings` 或 `bindings_unmatched` 失败。
 
 ## 1. 步骤
 
@@ -59,7 +59,7 @@ B3 未修时，名单里**不要写任何 #004 条目**：一条对不上，整�
 | S4 | 各需求 `confirmed_run.row_count`，`series[]` 的 `rows`、`non_null` | 确认过的每个指标和来源都有行、`non_null` 大于 0；为 0 的逐项对应缺口 | 待填 |
 | S4 | 各需求 `confirmed_run.gaps[].reason`、`indicators[].gap_report.gaps` | 逐项记代码；第 2 节没列的缺口要解释 | 待填 |
 | S4 | #002 的 `spread_lcu` | 不再全部 `unit_mismatch`（德、法除外，N3） | 待填 |
-| S4 | #003（B1、B2 未修时） | 进口一侧 `unknown_area_scheme`，`mirror_gap` 的 `non_null` 为 0 | 待填 |
+| S4 | #003 | 有美国进口一侧，`mirror_gap` 的 `non_null` 大于 0（B1、B2 已修）；为 0 就逐项对应缺口 | 待填 |
 
 ## 2. 4 个需求的预期结论
 
@@ -71,8 +71,8 @@ B3 未修时，名单里**不要写任何 #004 条目**：一条对不上，整�
 |---|---|---|---|---|
 | #002 `three-gdp-reconciliation` | 拒绝：`eu-eurostat`、`intl-oecd`、`intl-wdi`（IMF 为 `raw_ok`，即使确认也不点名） | 德、法本币差预计仍 `unit_mismatch`（Eurostat `CP_MEUR` 不在单位表，901 N3，未端到端验证）。D2 为被挡时 `gdp_usd` 来源不足照旧 | 待填 | 待填 |
 | V07 `greece-deficit-revision-chain` | 拒绝：`eu-eurostat`（IMF 不点名） | 需求没声明 `revision_chains`，修订差在 `GGB_NGDP`→`GGXCNL_NGDP` 处重新起算（N1） | 待填 | 待填 |
-| #003 `trade-mirror` | 拒绝：`intl-comtrade` | B1、B2 未修时没有美国进口、镜像差全空。WTO 只有对世界合计，需求不允许拿它替代，**不要确认**，缺口照实记。`valuation` 恒空（N2） | 待填 | 待填 |
-| #004 `japan-monthly-earnings-revisions` | B1、B3 修好后：拒绝，含 `jp-estat-files`（`no_outflow`；若确认了 OECD 序列还含 `intl-oecd`）。**B3 未修时：没有确认运行，没有结论** | 需求没声明 `revision_chains`，现行与従来是两张表，修订差全是 0（N1） | 待填 | 待填 |
+| #003 `trade-mirror` | 拒绝：`intl-comtrade` | B1、B2 已修，离线已有美国进口和镜像差，真实代次待验证。WTO 只有对世界合计，需求不允许拿它替代，**不要确认**，缺口照实记。`valuation` 恒空（N2） | 待填 | 待填 |
+| #004 `japan-monthly-earnings-revisions` | 拒绝，含 `jp-estat-files`（`no_outflow`；若确认了 OECD 序列还含 `intl-oecd`）。B1、B3 已修；名单写 `indicator_code: null` | 需求没声明 `revision_chains`，现行与従来是两张表，修订差全是 0（N1） | 待填 | 待填 |
 
 ## 3. 501、502 及本版改动的真实运行诊断项
 
@@ -80,7 +80,7 @@ B3 未修时，名单里**不要写任何 #004 条目**：一条对不上，整�
 
 | 号 | 看什么 | 怎么判断 | 结果 |
 |---|---|---|---|
-| D1（501，WTO） | S1 的 `enabled_sources` | 含 `intl-wto`：此前云端没有打开这个来源（第 97 代没有画像的一个可能原因）。不含且没有 `enable_note`：开关原本就开着，原因在别处。`enable_note=control_disabled`：总开关关着，`enable` 没生效（`run_now` 也会全部跳过），不下结论，先停下问负责人 | 待填 |
+| D1（501，WTO） | **第一轮** S1 的 `enabled_sources`（只列本轮新打开的来源；后续轮次为空只说明该轮开始时已打开，不用来判断） | 含 `intl-wto`：此前云端没有打开这个来源（第 97 代没有画像的一个可能原因）。不含且没有 `enable_note`：开关原本就开着，原因在别处。`enable_note=control_disabled`：总开关关着，`enable` 没生效（`run_now` 也会全部跳过），不下结论，先停下问负责人 | 待填 |
 | D1 | S1 日志里的 `{"event": "wto_parse", ...}` 行 | `status=ok` 且 `observations` 大于 0：解析正常；`ok` 但 `observations=0`：过滤范围对不上（记 `csv_rows`）；`failed`：记 `error`、`stage`（`scope`/`zip`/`decode`/`header`/`rows`）、`csv_rows`；没有这一行：本轮没有解析（没抓到，或快照早已解析过），看该来源的 `new`/`unchanged`/`failures` | 待填 |
 | D1 | `wto_parse` 为 `ok` 之后仍没有画像 | 看解析之后的步骤：该来源的 `failures`、`stop_reason`（`ok` 只表示解析器返回，时间预算和入库在后面） | 待填 |
 | D2（502，IMF） | S1 里 `intl-imf-weo` 的失败分类和计数 | `blocked_by_robots`：以往是 `api.imf.org/robots.txt` 返回 502，抓取器按全部禁止处理，**不绕过**，提 issue。`http_error` 等：记分类和次数。全部成功：确认 S2 有 `NGDPD` 候选 | 待填 |

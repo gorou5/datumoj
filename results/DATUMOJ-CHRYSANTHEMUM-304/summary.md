@@ -22,7 +22,7 @@
    测试：`test_mirror_without_a_pair_is_an_empty_row_and_a_gap`（含 Comtrade 体系下 `840` 不当作 USA、无声明不猜）。
 3. **多个候选**：任一边同一对里有两条不同序列（声明的修订链算一条）就抛 `ExecutionError`。
    同一序列的多个发布：`revisions: latest` 两边各取最新；`revisions: all` 时左边每个发布配"发布日不晚于它的最新右边发布"。
-   需要按日期比较而日期缺失时报错；右边只有一个发布时直接用它；右边多个发布且都晚于左边时记 `alignment_missing`。
+   需要按日期比较而日期缺失时报错；`revisions: latest` 下右边只有一个发布时直接用它；`revisions: all` 下右边即使只有一个发布也按左边发布日过滤，右边发布都晚于左边时记 `alignment_missing`（检查点前补修，见 `test_mirror_all_skips_a_single_release_published_after_the_left`）。
    测试：`test_mirror_refuses_two_series_on_either_side`、`test_mirror_selects_one_release_per_side`、`test_mirror_cannot_order_undated_releases_of_two_sides`。
 4. **回归测试** `test_audit_chrysanthemum_304.py`：`test_japan_korea_mirror_difference`、
    `test_trade_mirror_japan_usa_mirror_difference`（2022：-2666666666，2023：-1777555778，金额为合成值）、
