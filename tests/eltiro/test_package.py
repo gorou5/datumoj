@@ -5,6 +5,7 @@ from datetime import date
 from decimal import Decimal
 from hashlib import sha256
 
+import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
@@ -74,7 +75,7 @@ def test_raw_bundle_exact_decimal_manifest_provenance_and_idempotency(tmp_path):
     result = package.package_run(record["run_id"], **ctx)
     path = result["path"]
     assert path == tmp_path / "consumer/outbox/example-demand/v1" / record["run_id"]
-    assert result["row_count"] == 1 and result["file_count"] == 7 and result["gap_count"] == 1
+    assert result["row_count"] == 1 and result["file_count"] == 8 and result["gap_count"] == 1
     table = pq.read_table(path / "data.parquet")
     assert table.column_names == ["country", "year", "source", "gdp", "note", "citation_id"]
     assert table.to_pylist()[0]["note"] == MARKER + " NOTE"
@@ -355,6 +356,35 @@ def test_mixed_rows_remove_only_restricted_text_and_profile_copies_cannot_grant(
     assert all(MARKER.encode() not in p.read_bytes() for p in result["path"].iterdir())
     manifest = OutputManifest.model_validate_json((result["path"] / "manifest.json").read_bytes())
     assert manifest.license_summary.by_source["intl-imf-weo"] == "derived_only"
+
+
+def test_identity_columns_are_codes_only_and_month_follows_monthly_periods(tmp_path):
+    demand = make_demand(period={"from": "2024-01", "to": "2024-12", "frequency": "monthly"},
+                         output={"fields": ["year", "month", "reporter", "partner", "valuation", "gdp", "citation_id"],
+                                 "format": ["parquet"]}, accept_outflow=["derived_only"])
+    ctx = context(tmp_path, "derived_only", demand=demand)
+    record = write_run(tmp_path, values=("1", "2", "3"), demand=demand)
+    file = tmp_path / "eltiro/runs" / record["run_id"] / "data.parquet"
+    table = pq.read_table(file)
+
+    def series(**dims):
+        return json.dumps({"source_id": "intl-wdi", "table_key": "t", "indicator": "i", "fixed_dimensions": dims})
+
+    cells = [series(reporter="392", partner="842", valuation="CIF"),
+             # Free text and a number where a valuation code belongs never leave.
+             series(reporter=MARKER + " TEXT", partner="000", valuation="2000000000.0"),
+             # A nested two-input cell: only what every input agrees on is kept.
+             json.dumps([series(reporter="392", partner="842", valuation="FOB"),
+                         json.dumps([series(reporter="842", partner="842", valuation="FOB")])])]
+    rows = [{**row, "series": cell, "period": date(2024, month, 1)}
+            for row, cell, month in zip(table.to_pylist(), cells, (3, 4, 12), strict=True)]
+    pq.write_table(pa.Table.from_pylist(rows, schema=table.schema), file)
+    path = package.package_run(record["run_id"], **ctx)["path"]
+    output = pq.read_table(path / "data.parquet").to_pylist()
+    assert [(r["year"], r["month"], r["reporter"], r["partner"], r["valuation"]) for r in output] == [
+        (2024, "2024-03", "392", "842", "CIF"), (2024, "2024-04", None, "000", None),
+        (2024, "2024-12", None, "842", "FOB")]
+    assert all(MARKER.encode() + b" TEXT" not in p.read_bytes() for p in path.iterdir())
 
 
 def test_denial_before_first_delivery_does_not_create_outbox(tmp_path):

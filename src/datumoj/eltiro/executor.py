@@ -41,6 +41,10 @@ class ExecutionError(ValueError):
     """Fixed, content-free errors at the public execution boundary."""
 
 
+class RevisionChainError(ExecutionError):
+    """A declared revision chain cannot be ordered. The message is a fixed code and passes the public boundary."""
+
+
 class CheckedObservations:
     """Expose only reads and force/check the token on every SQL query."""
 
@@ -91,6 +95,51 @@ class Cell:
     note: str | None = None
     steps: tuple[dict, ...] = ()
     spread_range: Decimal | None = None
+    chain: int | None = None  # index of the declared revision chain this series belongs to
+    linked: bool = False  # set by revision_diff: this result belongs to the chain, not to its own series
+    fingerprint: tuple = ()  # what "unchanged since the previous release" compares
+    partner: str | None = None  # alpha-3 of the "partner" dimension; None: no such dimension or not mappable
+
+
+def _member(series):
+    return series.source_id, series.table_key, series.indicator_code
+
+
+def _track(cell):
+    return cell.chain if cell.linked else cell.series
+
+
+def _order(cell):
+    # position counts releases of one table only, so a chain over several series orders by release date first.
+    return (cell.released_at, cell.position) if cell.linked else (cell.position,)
+
+
+def _link(cells, revisions):
+    """Check one indicator column's declared chains, then drop unchanged releases of their series.
+
+    _fetch keeps every release of a chain member: a code restated unchanged on the day another code is published
+    is still a conflict, and a code coming back after another one is a change of the chain.
+    """
+    points = defaultdict(list)
+    for cell in cells:
+        if cell.chain is not None:
+            points[(cell.chain, cell.entity, cell.period)].append(cell)
+    unchanged = set()
+    for group in points.values():
+        several = len({c.series for c in group}) > 1
+        if several:
+            if any(c.released_at is None for c in group):
+                raise RevisionChainError("revision_chain_release_time_unknown")
+            published = {}
+            if any(published.setdefault(c.released_at, c.series) != c.series for c in group):
+                raise RevisionChainError("revision_chain_conflict")
+        if revisions == "all":
+            previous = None
+            for cell in sorted(group, key=lambda c: (c.released_at, c.position) if several else c.position):
+                if cell.fingerprint == previous:
+                    unchanged.add(id(cell))
+                previous = cell.fingerprint
+    return [c for c in cells if id(c) not in unchanged]
 
 
 def _literal(value):
@@ -180,6 +229,8 @@ def _fetch(demand, record, profile, reader, catalog, registry, tables, gaps):
     if not desired:
         _gap(gaps, symbol, "area_unmapped")
         return []
+    # A partner code is read in the declared scheme only: one detected from the reporter codes would be a guess.
+    partner = country(series.fixed_dimensions.get("partner"), detect_scheme([], declared))
     start, end = _bounds(demand.period)
     where = [f"source_id = {_literal(series.source_id)}", f"table_key = {_literal(series.table_key)}",
              f"indicator = {_literal(series.indicator)}",
@@ -195,6 +246,8 @@ def _fetch(demand, record, profile, reader, catalog, registry, tables, gaps):
     releases = (reader.list_releases(source_id=series.source_id, table_key=series.table_key)
                 if demand.revisions == "all" or any(op.op == "revision_diff" for op in demand.operations) else [None])
     output, last = [], {}
+    chains = next(i.revision_chains for i in demand.indicators if i.key == symbol)
+    chain = next((n for n, members in enumerate(chains) if _member(series) in map(_member, members)), None)
     generation = GenerationToken.parse(reader.token).generation
     for position, release in enumerate(releases):
         result = reader.query_readonly(sql, max_rows=2**63 - 2, timeout_s=BATCH_QUERY_TIMEOUT_S,
@@ -235,7 +288,7 @@ def _fetch(demand, record, profile, reader, catalog, registry, tables, gaps):
             if point in points:
                 raise ExecutionError("ambiguous series observation")
             points.add(point)
-            if demand.revisions == "all" and ref in last and last[ref] == signature:
+            if demand.revisions == "all" and chain is None and ref in last and last[ref] == signature:
                 continue
             last[ref] = signature
             citation = CitationEntry(inputs=[InputObservation(
@@ -244,7 +297,8 @@ def _fetch(demand, record, profile, reader, catalog, registry, tables, gaps):
             output.append(Cell(entity, row["time_start"], series.source_id, series_key(series),
                                identity.release_id or identity.snapshot_sha256, row["released_at"], position,
                                row["unit"], value, citation,
-                               None if "scale" in profile.model_generated_fields else profile.scale, row["note"]))
+                               None if "scale" in profile.model_generated_fields else profile.scale, row["note"],
+                               chain=chain, fingerprint=(series_key(series), ref, signature), partner=partner))
     if not output:
         _gap(gaps, symbol, "no_matching_observations")
     return output
@@ -263,25 +317,30 @@ def _join_key(cell, demand, *, release=True):
 
 
 def _at_time(items, anchor, period):
-    candidates = [c for c in items if c.entity == anchor.entity and c.series == anchor.series and c.period == period
-                  and c.position <= anchor.position]
+    candidates = [c for c in items if c.entity == anchor.entity and _track(c) == _track(anchor) and c.period == period
+                  and _order(c) <= _order(anchor)]
     if not candidates:
         return None
-    latest = max(c.position for c in candidates)
-    selected = [c for c in candidates if c.position == latest]
+    latest = max(map(_order, candidates))
+    selected = [c for c in candidates if _order(c) == latest]
     if len(selected) != 1:
         raise ExecutionError("ambiguous temporal alignment")
     return selected[0]
 
 
-def _derived(operation, anchor, inputs, demand, gaps, *, absent=False):
+def _derived(operation, anchor, inputs, demand, gaps, *, absent=False, details=None):
     reason = None
     if absent:
         reason = "incomplete_window"
     # Units are compared through the explicit table (units.py); unlisted units compare by original text.
-    units = {canonical_unit(c.source, c.unit, scale_confirmed=c.scale is not None and c.scale.multiplier is not None)
-             for c in inputs}
-    if demand.align.require_same_unit and len(inputs) > 1 and (any(c.unit is None for c in inputs) or len(units) > 1):
+    # Read by each cell's country (national currency -> XDC) or as written: either agreeing is the same unit, so two
+    # sources that both write "JPY" stay comparable.
+    by_country, as_written = ({canonical_unit(
+        c.source, c.unit, scale_confirmed=c.scale is not None and c.scale.multiplier is not None,
+        country=c.entity[1] if national and c.entity[0] == "country" else None) for c in inputs}
+        for national in (True, False))
+    if demand.align.require_same_unit and len(inputs) > 1 and (
+            any(c.unit is None for c in inputs) or min(len(by_country), len(as_written)) > 1):
         reason = "unit_mismatch"
     scales = {str(c.scale.multiplier) for c in inputs if c.scale is not None and c.scale.multiplier is not None}
     if operation.op != "rescale" and len(scales) > 1:
@@ -299,7 +358,7 @@ def _derived(operation, anchor, inputs, demand, gaps, *, absent=False):
         for step in cell.steps:
             steps[json.dumps(step, sort_keys=True)] = step
     chain[operation.id] = operation
-    step = {"operation": operation.model_dump(mode="json"), "details": calculation.details}
+    step = {"operation": operation.model_dump(mode="json"), "details": {**calculation.details, **(details or {})}}
     if reason:
         step["reason"] = reason
     steps[json.dumps(step, sort_keys=True)] = step
@@ -315,20 +374,92 @@ def _derived(operation, anchor, inputs, demand, gaps, *, absent=False):
     return replace(anchor, value=None if reason else calculation.value, citation=citation, unit=unit, scale=scale,
                    steps=tuple(steps.values()),
                    spread_range=Decimal(calculation.details["range"]) if not reason and "range" in calculation.details
-                   else None, note=anchor.note)
+                   else None, note=anchor.note,
+                   partner=anchor.partner if all(c.partner == anchor.partner for c in inputs) else None)
+
+
+def _pair_result(cell, anchor, other):
+    # A two-input result is identified by its pair of series, never by the left input's chain.
+    return replace(cell, series=json.dumps([anchor.series, other.series], ensure_ascii=False), chain=None, linked=False)
+
+
+def _one_release(cells, *, not_after=None):
+    """The release one side of a mirror pair contributes; None when every one is newer than ``not_after``.
+
+    Latest release of one series (or declared chain). With ``not_after`` (the left cell, revisions "all") the latest one
+    not published after it. Anything that cannot be decided is an error, never a silent pick.
+    """
+    if len(cells) == 1 and not_after is None:
+        return cells[0]
+    if len({c.series if c.chain is None else c.chain for c in cells}) != 1:
+        raise ExecutionError("ambiguous mirror alignment")
+    # position counts the releases of one table only: across a chain or across the two sides only the date orders.
+    dated = not_after is not None or len({c.series for c in cells}) > 1
+    if dated and any(c.released_at is None for c in (*cells, *([not_after] if not_after else []))):
+        raise ExecutionError("ambiguous mirror alignment")
+    if not_after is not None:
+        cells = [c for c in cells if c.released_at <= not_after.released_at]
+        if not cells:
+            return None
+
+    def order(cell):
+        return (cell.released_at, cell.position) if dated else cell.position
+
+    latest = max(map(order, cells))
+    selected = [c for c in cells if order(c) == latest]
+    if len(selected) != 1:
+        raise ExecutionError("ambiguous mirror alignment")
+    return selected[0]
+
+
+def _mirror(operation, left, right, demand, gaps):
+    """A reporting partner B (left) pairs with B reporting partner A (right); the result stays under A."""
+    slots = defaultdict(list)
+    for cell in left:
+        slots[(cell.entity, cell.partner, _join_key(cell, demand)[1:])].append(cell)
+    output = []
+    for (entity, partner, key), anchors in slots.items():
+        reporting, candidates = [], []
+        if partner is not None:
+            if len({c.series if c.chain is None else c.chain for c in anchors}) != 1:
+                raise ExecutionError("ambiguous mirror alignment")
+            if demand.revisions == "latest":
+                anchors = [_one_release(anchors)]
+            reporting = [c for c in right if c.entity == ("country", partner) and _join_key(c, demand)[1:] == key]
+            candidates = [c for c in reporting if entity == ("country", c.partner)]
+        for anchor in anchors:
+            other = (_one_release(candidates, not_after=anchor if demand.revisions == "all" else None)
+                     if candidates else None)
+            if other is None:
+                if partner is None or (not candidates and any(c.partner is None for c in reporting)):
+                    _gap(gaps, operation.id, "partner_unmapped", country=entity[1], period=anchor.period.isoformat())
+                else:
+                    _gap(gaps, operation.id, "alignment_missing")
+                output.append(_derived(operation, anchor, [anchor], demand, gaps, absent=True))
+                continue
+            cell = _derived(operation, anchor, [anchor, other], demand, gaps,
+                            details={"reporter": entity[1], "partner": partner})
+            output.append(replace(_pair_result(cell, anchor, other), partner=partner))
+    return output
 
 
 def _operate(operation, columns, demand, gaps):
     first = columns[operation_inputs(operation)[0]]
     output = []
     op = operation.op
+    if op == "mirror_diff":
+        return _mirror(operation, first, columns[operation.right], demand, gaps)
     for anchor in first:
         if op == "rescale":
             output.append(_derived(operation, anchor, [anchor], demand, gaps))
         elif op == "revision_diff":
-            group = [c for c in first if (c.entity, c.period, c.series) == (anchor.entity, anchor.period, anchor.series)]
-            baseline = min(group, key=lambda c: c.position)
-            output.append(_derived(operation, anchor, [anchor, baseline], demand, gaps))
+            identity = anchor.series if anchor.chain is None else anchor.chain
+            group = [c for c in first if (c.entity, c.period, c.series if c.chain is None else c.chain)
+                     == (anchor.entity, anchor.period, identity)]
+            # An undated group is a single series (_link refuses the others): keep its per-table release order.
+            linked = anchor.chain is not None and all(c.released_at is not None for c in group)
+            baseline = min(group, key=lambda c: (c.released_at, c.position) if linked else c.position)
+            output.append(replace(_derived(operation, anchor, [anchor, baseline], demand, gaps), linked=linked))
         elif op in {"diff_lag", "growth_rate", "moving_average"}:
             offsets = [0, -operation.lag] if op != "moving_average" else list(range(1 - operation.window, 1))
             inputs = [_at_time(first, anchor, _shift(anchor.period, offset, demand.period.frequency)) for offset in offsets]
@@ -361,8 +492,7 @@ def _operate(operation, columns, demand, gaps):
                 else:
                     inputs, absent = [anchor, other], False
                 cell = _derived(operation, anchor, inputs, demand, gaps, absent=absent)
-                cell = replace(cell, series=json.dumps([anchor.series, other.series], ensure_ascii=False))
-                output.append(cell)
+                output.append(_pair_result(cell, anchor, other))
     return output
 
 
@@ -407,13 +537,22 @@ def _execute(demand, *, data_root, registry, consumer, generation_token):
                 selected = [r for r in bindings if r.indicator_key == indicator.key]
                 if not selected:
                     _gap(gaps, indicator.key, "unbound_indicator")
+                present = set()
                 for record in selected:
                     if record.series.source_id not in consumer.allowed_sources:
                         raise ExecutionError("unauthorized binding")
                     profile = profiles.get(generation, record.series)
                     if profile is None or profile.generation != generation:
                         raise ExecutionError("binding profile unavailable")
-                    columns[indicator.key].extend(_fetch(demand, record, profile, reader, views.catalog, registry, tables, gaps))
+                    cells = _fetch(demand, record, profile, reader, views.catalog, registry, tables, gaps)
+                    if cells:
+                        present.add(_member(record.series))
+                    columns[indicator.key].extend(cells)
+                # A declared member without data (unbound, mistyped) would silently move the baseline: say so.
+                for member in (m for chain in indicator.revision_chains for m in chain):
+                    if _member(member) not in present:
+                        _gap(gaps, indicator.key, "missing_baseline", **member.model_dump(mode="json"))
+                columns[indicator.key] = _link(columns[indicator.key], demand.revisions)
                 groups = defaultdict(set)
                 for cell in columns[indicator.key]:
                     groups[(cell.entity, cell.period)].add(cell.source)
@@ -437,8 +576,8 @@ def _execute(demand, *, data_root, registry, consumer, generation_token):
                 if demand.revisions == "latest":
                     latest = {}
                     for cell in cells:
-                        key = (cell.entity, cell.period, cell.series)
-                        if key not in latest or cell.position > latest[key].position:
+                        key = (cell.entity, cell.period, _track(cell))
+                        if key not in latest or _order(cell) > _order(latest[key]):
                             latest[key] = cell
                     cells = list(latest.values())
                 for cell in cells:
@@ -469,6 +608,8 @@ def execute_demand(demand, *, data_root, registry, consumer, generation_token=No
     try:
         return _execute(demand, data_root=data_root, registry=registry, consumer=consumer,
                         generation_token=generation_token)
+    except RevisionChainError as error:
+        raise RevisionChainError(*error.args) from None
     except Exception:  # noqa: BLE001 -- 执行边界统一隐藏任意存储或插件异常中的输入。
         raise ExecutionError("Eltiro execution failed; check fixed generation and local configuration.") from None
 

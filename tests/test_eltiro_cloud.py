@@ -7,6 +7,7 @@ deterministic matching, confirmation, execution, packaging behind the license ga
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import importlib.util
 import json
@@ -160,12 +161,9 @@ def test_confirmation_list_confirms_runs_and_the_gate_refuses_without_output(clo
         IMF, "intl-oecd", "intl-wdi"}
     assert all(s["non_null"] <= s["rows"] for s in run["series"])
     gate = demand["license_gate"]
-    # #002's lineage has two no_outflow sources: the whole package is refused, nothing is copied out. The gate names only
-    # the source of the first offending row (m1 finding, license_gate.check_rows). Which row is first depends on the order
-    # of the bound series, which WISTERIA-814 changed (unit ranking: WDI's US dollar series no longer ties with OECD's,
-    # which used to come first). The gate named a single source before as well; it is WDI now. OECD's rows are still in
-    # the run and in the lineage below (that assertion is unchanged).
-    assert gate["status"] == "refused" and gate["code"] == "no_outflow" and gate["sources"] == ["intl-wdi"]
+    # #002's lineage has two no_outflow sources: the whole package is refused, nothing is copied out. The gate collects
+    # the violations of all rows and names both sources.
+    assert gate["status"] == "refused" and gate["code"] == "no_outflow" and gate["sources"] == ["intl-oecd", "intl-wdi"]
     assert gate["lineage"] == {IMF: "raw_ok", "intl-oecd": "no_outflow", "intl-wdi": "no_outflow"}
     assert "package" not in gate
     assert not (data / "consumer/outbox" / GDP).exists()
@@ -295,7 +293,12 @@ def _entry(demand=GDP, code="NGDPD", tail="dimensions: {}", anchor=""):
     _entry(tail=""),  # no dimensions
     _entry(tail="dimensions: {}, extra: 1"),
     _entry(tail="dimensions: {COUNTRY: 1}"),
-    _entry(code="null"),
+    _entry(code='""'),
+    _entry(code="1"),
+    _entry(code="false"),
+    _entry(code="[]"),
+    _entry(code="x" * 201),
+    _entry().replace("indicator_code: NGDPD, ", ""),  # the key itself is required, even to say null
     _entry(demand="other-demand"),
     _entry(anchor="&a ") + "\n- *a",
 ])
@@ -311,6 +314,14 @@ def test_duplicate_entries_are_refused(cloud, data, tmp_path):
     folder, good = _lists(tmp_path)
     (folder / "dup.yaml").write_text(yaml.safe_dump({"bindings": [good, dict(good)]}), encoding="utf-8")
     assert go(cloud, data, tmp_path, bindings=folder / "dup.yaml", bindings_dir=folder)["error_code"] == "invalid_bindings"
+
+
+def test_null_code_entry_names_no_series_that_has_a_code(cloud, data, tmp_path):
+    folder, good = _lists(tmp_path)
+    (folder / "null.yaml").write_text(yaml.safe_dump({"bindings": [{**good, "indicator_code": None}]}), encoding="utf-8")
+    result = go(cloud, data, tmp_path, bindings=folder / "null.yaml", bindings_dir=folder)
+    assert (result["exit_status"], result["error_code"]) == (1, "bindings_unmatched")
+    assert result["runs"] == 0 and not (tmp_path / "out").exists()
 
 
 def test_rejected_intake_is_a_result_not_a_failure(cloud, data, tmp_path):
@@ -377,6 +388,9 @@ def test_consumer_config_matches_the_registry_and_needs_the_model_ceiling_for_th
     (consumer,) = config.consumers
     registered = sorted(path.stem for path in (ROOT / "sources").glob("*.yaml"))
     assert list(consumer.allowed_sources) == registered == list(consumer.models.authorized_sources)
+    # Noise sources stay authorized; matching alone skips them. Allowed plus excluded is still exactly the registry.
+    assert consumer.match_excluded_sources == ("eu-data-europa", "fr-data-gouv")
+    assert sorted({*consumer.allowed_sources, *consumer.match_excluded_sources}) == registered
     assert [o.value for o in consumer.accept_outflow] == ["raw_ok", "derived_only"]
     registry = load_registry(ROOT / "sources")
     demand = (ROOT / f"eval/eltiro/demands/{GDP}.yaml").read_bytes()
@@ -595,6 +609,44 @@ def test_refresh_rematches_the_latest_generation_against_the_previous_one(
     assert not [value for value in qa_tests.ENV.values() if value != "s3" and value in text]
 
 
+def test_refresh_restores_the_previous_generation_after_raw_cleanup(two_generations, remote, cloud, tmp_path):
+    from datetime import UTC, datetime, timedelta
+
+    from datumoj.rikolto.core.manifest import SqliteManifest
+    from datumoj.rikolto.core.models import PublishState
+    from datumoj.rikolto.core.state import StateManager
+    from datumoj.rikolto.testing.samples import make_snapshot
+
+    source = tmp_path / "source"
+    registry = load_registry(ROOT / "sources")
+    specs = [registry.get(sid) for sid in REGISTERED]
+    previous = two_generations[-1]
+    manager = StateManager(remote, source, specs=specs)
+    manager.mark_raw(specs, datetime.now(UTC) - timedelta(hours=25))
+    # The next publication replaces one source's snapshot.
+    with contextlib.closing(SqliteManifest(source / "manifest.sqlite")) as manifest:
+        old = next(snap for snap in manifest.snapshots_for(IMF) if snap.sha256)
+        body = b"synthetic replacement of a published resource"
+        new = make_snapshot(IMF, url=old.resource_url, data=body, fetched_at=datetime.now(UTC),
+                            snapshot_id="synthetic-replacement")
+        path = source / "raw" / new.sha256[:2] / new.sha256
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(body)
+        manifest.record_snapshot(new)
+        # Only the previous generation still needs the replaced raw: the current one treats it as published history.
+        for snapshot in (old, new):
+            manifest.record_publish_state(snapshot.snapshot_id, PublishState.published)
+    latest = manager.push().generation
+    assert manager.retained_raw_estimate(specs, now=datetime.now(UTC)) == {
+        "objects": 1, "bytes": old.size, "unreadable": False}
+    report = manager.cleanup(specs, now=datetime.now(UTC), check=lambda: None, raw_enabled=True)
+    assert report["failures"] == 0
+    assert remote.get(f"raw/{old.sha256[:2]}/{old.sha256}") is not None
+    result = refresh_go(cloud, tmp_path, entries=None)
+    assert (result["exit_status"], result["error_code"]) == (0, None), result
+    assert (result["previous_generation"], result["generation"]) == (previous, latest)
+
+
 def test_refresh_without_a_list_still_reports_and_retries_without_alerts(two_generations, cloud, tmp_path):
     result = refresh_go(cloud, tmp_path, entries=None)
     assert (result["exit_status"], result["error_code"]) == (0, None), result
@@ -722,6 +774,84 @@ def test_without_skips_the_summary_lists_none(cloud, data, tmp_path):
     assert result["skipped_units"] == 0 and load(tmp_path)["skipped_units"] == {"total": 0, "units": []}
 
 
+def test_recorded_candidates_keep_every_identifier_dimension_and_the_rest_is_counted(cloud, data, tmp_path, monkeypatch):
+    # The whitelist hides nothing of what a confirmation list needs for the recorded sources ...
+    assert go(cloud, data, tmp_path, bindings=SAMPLE)["exit_status"] == 0
+    first = load(tmp_path)
+    candidates = [c for i in first["demands"][0]["indicators"] for c in i["candidates"]]
+    assert candidates and {c["omitted_dimensions"] for c in candidates} == {0}
+    assert any(c["fixed_dimensions"] for c in candidates)
+    assert [set(b) for b in first["demands"][0]["bindings"]] == [
+        {"demand", "indicator", "source_id", "indicator_code", "dimensions", "omitted_dimensions", "candidates_hit"}
+    ] * 5
+    # ... and with a narrower whitelist the same dimensions are only counted, in candidates and in the echoed list.
+    shutil.rmtree(tmp_path / "out")
+    monkeypatch.setattr(cloud, "SUMMARY_DIMENSIONS", frozenset({"ref_area"}))
+    assert go(cloud, data, tmp_path, bindings=SAMPLE)["exit_status"] == 0
+    second = load(tmp_path)
+    again = [c for i in second["demands"][0]["indicators"] for c in i["candidates"]]
+    assert [len(c["fixed_dimensions"]) + c["omitted_dimensions"] for c in again] == [
+        len(c["fixed_dimensions"]) for c in candidates]
+    assert all(set(c["fixed_dimensions"]) <= {"REF_AREA"} for c in again)
+    assert any(c["omitted_dimensions"] for c in again)
+    assert {b["omitted_dimensions"] for b in second["demands"][0]["bindings"]} == {0, 1}
+    assert all(b["dimensions"] == {} for b in second["demands"][0]["bindings"])
+
+
+def source_needles(cloud, root, source_id):
+    """The values the check collects for the candidate series of this source, from the stored data."""
+    from datumoj.rikolto.wiring import open_generation_views
+
+    with SQLiteMatchStore(root) as matches, open_generation_views(root) as views:
+        records = [r for r in matches.for_demand(GDP, 1, GENERATION) if r.series.source_id == source_id]
+        return cloud.summary_needles(views.observations, records)
+
+
+@pytest.mark.parametrize("source_id,code", [(IMF, "NGDPD"), ("intl-wdi", None)])
+def test_a_whitelisted_key_holding_a_candidate_value_fails_the_run_and_writes_nothing(
+        cloud, data, tmp_path, monkeypatch, capfd, source_id, code):
+    # Candidates are only listed here (nothing confirmed, nothing packaged, the run holds no value): the values can only
+    # come from the observation store. intl-wdi is a no_outflow source whose values never reach a package.
+    assert go(cloud, data, tmp_path)["exit_status"] == 0
+    shutil.rmtree(tmp_path / "out")
+    needles = source_needles(cloud, data, source_id)
+    if source_id == IMF:
+        # Independent of how the needles are chosen: the recorded IMF value of Japan 2020 (the other tests read it from the
+        # same generation) must be among those collected for the unconfirmed candidates.
+        assert "5189196607000" in needles and "5189196607000" in observation_texts(data)
+    value = "5189196607000" if source_id == IMF else max(needles, key=len)
+    assert len(value) >= 7
+    real, injected = cloud.candidate_view, []
+
+    def leaking(record, profile):
+        view = real(record, profile)
+        if record.series.source_id == source_id and (code is None or record.series.indicator_code == code):
+            view["fixed_dimensions"]["reporter"] = value  # a whitelisted key
+            injected.append(record.series.indicator_code)
+        return view
+
+    monkeypatch.setattr(cloud, "candidate_view", leaking)
+    result = go(cloud, data, tmp_path)
+    captured = capfd.readouterr()
+    assert injected
+    assert (result["exit_status"], result["error_code"], result["phase"]) == (1, "summary_has_observation_value", "artifacts")
+    assert not (tmp_path / "out").exists()
+    assert value not in json.dumps(result) + captured.out + captured.err
+    assert cloud.main([str(data), str(tmp_path / "other"), f"--demands={GDP}"]) == 1
+    assert not (tmp_path / "other").exists()
+
+
+def test_refresh_runs_the_same_check_before_writing(two_generations, cloud, tmp_path, monkeypatch):
+    def refuse(text, needles):
+        assert needles  # the candidates of the latest generation were scanned for
+        raise cloud.Failure("summary_has_observation_value")
+
+    monkeypatch.setattr(cloud, "check_summary", refuse)
+    result = refresh_go(cloud, tmp_path)
+    assert (result["exit_status"], result["error_code"]) == (1, "summary_has_observation_value"), result
+    assert not (tmp_path / "out").exists()
+
+
 def test_validation_failure_reports_fields_and_unit_without_input(cloud, data, tmp_path, monkeypatch):
     from types import SimpleNamespace
 
@@ -739,3 +869,10 @@ def test_validation_failure_reports_fields_and_unit_without_input(cloud, data, t
     assert (result["error_code"], result["error_type"]) == ("restore_failed", "ValidationError")
     assert result["error_fields"] == ["unit:int_parsing"] and result["error_unit"] == "intl-oecd/gdp"
     assert "secret-value-123" not in json.dumps(result)
+
+
+@pytest.mark.parametrize("written", ["6e9", "6.0E+9", "6E9"])
+def test_summary_check_reads_exponent_numbers(cloud, written):
+    with pytest.raises(cloud.Failure, match=cloud.SUMMARY_LEAK):
+        cloud.check_summary(f'{{"reporter": "{written}"}}', {"6000000000"})
+    cloud.check_summary(f'{{"reporter": "x{written}"}}', {"6000000000"})  # identifier boundaries still hold

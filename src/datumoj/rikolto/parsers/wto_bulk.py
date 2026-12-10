@@ -3,6 +3,7 @@
 Values stay as published (million US dollars). The ZIP's own Last-Modified, ETag
 and SHA-256 identify the release; nothing is taken from the fetch time.
 The series is SITC3 aggregates: never merge it with Comtrade (HS) by name.
+Each parse writes one ``wto_parse`` JSON line (status, counts and duration only) to the real stderr.
 """
 
 from __future__ import annotations
@@ -10,7 +11,10 @@ from __future__ import annotations
 import csv
 import io
 import json
+import sys
+import time
 from collections.abc import Mapping
+from contextlib import suppress
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from email.utils import parsedate_to_datetime
@@ -51,6 +55,13 @@ def _scope(meta: Mapping[str, JsonValue] | None) -> tuple[set, set, str, str, in
         raise ParseError("WTO 快照缺少采集器保存的 scope（indicators、reporters、partner、product、年份）") from exc
 
 
+def _diagnose(snapshot: Snapshot, **fields: str | float) -> None:
+    """Cloud runs disable logging and redirect stderr, so write to the real one. Never source text."""
+    row = {"event": "wto_parse", "source_id": snapshot.source_id, "sha256": snapshot.sha256, **fields}
+    with suppress(OSError, ValueError):  # a closed channel must not fail the parse
+        print(json.dumps(row), file=sys.__stderr__, flush=True)
+
+
 class WTOBulkParser(Parser):
     name = "wto_bulk"
     version = "1"
@@ -58,15 +69,33 @@ class WTOBulkParser(Parser):
     content_type = "*"
 
     def parse(self, snapshot: Snapshot, data: bytes, meta: Mapping[str, JsonValue] | None = None) -> ParseResult:
+        progress: dict[str, str | int] = {"stage": "scope", "csv_rows": 0}
+        started = time.monotonic()
+        try:
+            result = self._parse(snapshot, data, meta, progress)
+        except Exception as exc:
+            _diagnose(snapshot, status="failed", error=type(exc).__name__,
+                      elapsed_s=round(time.monotonic() - started, 3), **progress)
+            raise
+        # "ok" means the parser returned; the pipeline's time budget and store writes come after this line.
+        _diagnose(snapshot, status="ok", csv_rows=progress["csv_rows"], observations=len(result.observations),
+                  elapsed_s=round(time.monotonic() - started, 3))
+        return result
+
+    def _parse(self, snapshot: Snapshot, data: bytes, meta: Mapping[str, JsonValue] | None,
+               progress: dict[str, str | int]) -> ParseResult:
         indicators, reporters, partner, product, start, end = _scope(meta)
+        progress["stage"] = "zip"
         files = read_zip(data)
         members = [name for name in files if name.lower().endswith(".csv")]
         if len(members) != 1:
             raise ParseError("WTO ZIP 必须恰好含一个 CSV")
+        progress["stage"] = "decode"
         try:
             text = files[members[0]].decode("cp1252")
         except UnicodeDecodeError as exc:
             raise ParseError("WTO CSV 不是有效的 cp1252") from exc
+        progress["stage"] = "header"
         reader = csv.reader(io.StringIO(text, newline=""))
         header = next(reader, None)
         if header is None or any(name not in header for name in _COLUMNS):
@@ -74,7 +103,9 @@ class WTOBulkParser(Parser):
         col = {name: header.index(name) for name in _COLUMNS}
         release_id, released_at = _release(snapshot)
         observations: dict[str, Observation] = {}
+        progress["stage"] = "rows"
         for number, row in enumerate(reader, 1):
+            progress["csv_rows"] = number
             if not row:
                 continue
             if len(row) != len(header):

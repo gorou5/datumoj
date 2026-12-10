@@ -304,7 +304,7 @@ def package_command(ctx: typer.Context, run_id: str):
                                  consumers=consumers, demands=demands)
         typer.echo(json.dumps({**result, "path": str(result["path"])}))
     except LicenseGateError as exc:
-        typer.echo(json.dumps({"code": exc.code, "sources": exc.sources}), err=True)
+        typer.echo(json.dumps(exc.public()), err=True)
         raise typer.Exit(1)
     except Exception:  # noqa: BLE001 -- 固定错误出口必须兜住任意操作失败，避免终端泄露输入或凭据。
         typer.echo(json.dumps({"code": "package_failed", "sources": []}), err=True)

@@ -155,6 +155,16 @@ class Examples(_Model):
     negative: Annotated[list[Text], Field(max_length=MAX_ITEMS)] = Field(default_factory=list)
 
 
+class ChainMember(_Model):
+    source_id: Source
+    table_key: Label
+    indicator_code: Label | None = None
+
+
+# Series that are one and the same across releases (the code or table changed); revision_diff runs over all of them.
+RevisionChain = Annotated[list[ChainMember], Field(min_length=2, max_length=MAX_ITEMS)]
+
+
 class Indicator(_Model):
     key: Symbol
     concept: Text
@@ -165,6 +175,22 @@ class Indicator(_Model):
         list[Literal["source", "release", "survey", "unit", "methodology"]], Field(max_length=5),
     ] = Field(default_factory=list)
     examples: Examples = Field(default_factory=Examples)
+    # Left out of dumps when empty: registered demand content and match cache keys of other demands do not change.
+    revision_chains: Annotated[list[RevisionChain], Field(max_length=MAX_ITEMS)] = Field(
+        default_factory=list, exclude_if=lambda chains: not chains,
+    )
+    # Required series dimensions (e.g. flow: "M", partner: "842"), compared literally with SeriesIdentity.fixed_dimensions.
+    # Codes are the source's own and are strings (quote numbers in YAML). Left out of dumps when empty, as above.
+    dimensions: Annotated[dict[Label, Label], Field(max_length=MAX_ITEMS)] = Field(
+        default_factory=dict, exclude_if=lambda dimensions: not dimensions,
+    )
+
+    @model_validator(mode="after")
+    def _chain_members(self) -> Indicator:
+        members = [member for chain in self.revision_chains for member in chain]
+        if len(set(members)) != len(members):
+            raise ValueError("duplicate revision chain member")
+        return self
 
 
 class Alignment(_Model):
@@ -339,20 +365,26 @@ def load_demand(path_or_bytes: str | Path | bytes) -> DemandSpec:
 # SDMX reserves TIME_PERIOD for the observation's own time coordinate (Eurostat keeps
 # it in dims). It locates a point inside a series; it never distinguishes two series.
 PERIOD_DIMENSION = "TIME_PERIOD"
+# Time coordinates a parser may also write into dims (WTO: ``year``). Like TIME_PERIOD they locate a point inside a
+# series, so they are dropped only when they equal the row's time_label.
+TIME_DIMENSIONS = (PERIOD_DIMENSION, "year")
+# Fields that travel in dims but are not identifiers: an amount (Comtrade cif/fob value) or a release marker
+# (Comtrade datasetChecksum). Dropped by key, so tables written before the parser stopped emitting them still map to
+# the same series.
+NON_IDENTITY_DIMENSIONS = ("cifvalue", "fobvalue", "datasetChecksum")
 # Bump when the rule below changes: profile cache fingerprints include it, so unchanged
 # tables are re-profiled instead of reusing identities built under an older rule.
-SERIES_IDENTITY_RULE = "series-identity/2"
+SERIES_IDENTITY_RULE = "series-identity/3"
 
 
 def series_dimensions(dims: dict[str, str], time_label: str) -> dict[str, str]:
-    """An observation's series-level dimensions: dims without its own TIME_PERIOD.
+    """An observation's series-level dimensions: dims without time coordinates and non-identity fields.
 
-    TIME_PERIOD is dropped only when it equals the row's time_label, so any other
+    A time dimension is dropped only when it equals the row's time_label, so any other
     value stays part of the identity and is never silently merged.
     """
-    if dims.get(PERIOD_DIMENSION) == time_label:
-        return {key: value for key, value in dims.items() if key != PERIOD_DIMENSION}
-    return dict(dims)
+    drop = {key for key in TIME_DIMENSIONS if dims.get(key) == time_label} | set(NON_IDENTITY_DIMENSIONS)
+    return {key: value for key, value in dims.items() if key not in drop}
 
 
 def series_dimension_count_sql(literal) -> str:
@@ -361,8 +393,11 @@ def series_dimension_count_sql(literal) -> str:
     ``literal`` is the caller's SQL string-literal quoting function. The executor's
     Python identity check still uses series_dimensions on every returned row.
     """
-    return (f"json_array_length(json_keys(dims)) - CASE WHEN "
-            f"json_extract_string(dims, {literal('/' + PERIOD_DIMENSION)}) = time_label THEN 1 ELSE 0 END")
+    time = " - ".join(f"CASE WHEN json_extract_string(dims, {literal('/' + key)}) = time_label THEN 1 ELSE 0 END"
+                      for key in TIME_DIMENSIONS)
+    other = " - ".join(f"CASE WHEN json_extract_string(dims, {literal('/' + key)}) IS NOT NULL THEN 1 ELSE 0 END"
+                       for key in NON_IDENTITY_DIMENSIONS)
+    return f"json_array_length(json_keys(dims)) - {time} - {other}"
 
 
 class SeriesIdentity(_Model):
@@ -568,6 +603,10 @@ class ConsumerConfig(_Model):
     models: ConsumerModelConfig
     max_active_demands: Annotated[int, Field(strict=True, ge=0)]
     max_calls_per_run: Annotated[int, Field(strict=True, ge=0, le=MAX_CALLS_PER_RUN)] = 0
+    # Allowed sources that matching skips (noise); authorization is unchanged. Left out of dumps when empty.
+    match_excluded_sources: Annotated[tuple[Source, ...], Field(max_length=MAX_ITEMS)] = Field(
+        default=(), exclude_if=lambda sources: not sources,
+    )
 
     @model_validator(mode="after")
     def _authorization(self) -> ConsumerConfig:
@@ -579,6 +618,9 @@ class ConsumerConfig(_Model):
             raise ValueError("duplicate outflow level")
         if not set(self.models.authorized_sources) <= set(self.allowed_sources):
             raise ValueError("model sources must be within allowed sources")
+        excluded = set(self.match_excluded_sources)
+        if len(excluded) != len(self.match_excluded_sources) or not excluded <= set(self.allowed_sources):
+            raise ValueError("match excluded sources must be unique allowed sources")
         return self
 
 

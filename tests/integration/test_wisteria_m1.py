@@ -22,9 +22,7 @@ What m1 CAN show:
   refuses V07 as a whole, naming eu-eurostat, as the plan expects.
 
 What m1 can NOT show (details and the findings behind each are in results/DATUMOJ-WISTERIA-902/summary.md):
-- #002's USD ``source_spread`` is empty because the recorded WDI metadata covers only NY.GDP.MKTP.CN, and its
-  local-currency spread is empty too once OECD's local-currency series (unit "JPY x10^6", a currency code that units.py
-  does not map to XDC) is bound next to IMF's and WDI's (814; before it was hand-checked for IMF and WDI, Japan only).
+- #002's USD ``source_spread`` is empty because the recorded WDI metadata covers only NY.GDP.MKTP.CN.
 - No model and no vector recall (that is 903); every candidate is decided by a simulated person.
 - V13 has no recorded table (tests/fixtures/estat_api/README.md) and ILO (304) is on hold; #003 belongs to 904.
 - Gold for #002 and V07 is verified against R2 generation 92; the score is reported, not gated (0.4).
@@ -564,8 +562,8 @@ def test_us_dollar_series_ranks_first_for_gdp_usd(pilot):
     by_code = {r.series.indicator_code: r for r in usd if r.series.source_id == "intl-wdi"}
     assert "unit same +0.05" in by_code["NY.GDP.MKTP.CD"].reason
     assert "unit different -0.05" in by_code["NY.GDP.MKTP.CN"].reason
-    # A unit that units.py does not list gets neither a bonus nor a penalty (OECD XDC series carry their currency).
-    assert not any("unit " in r.reason for r in usd if r.series.fixed_dimensions.get("UNIT_MEASURE") == "XDC")
+    # OECD XDC series carry their own country's currency code, which is XDC (301): a different unit from USD.
+    assert all("unit different -0.05" in r.reason for r in usd if r.series.fixed_dimensions.get("UNIT_MEASURE") == "XDC")
 
 
 def test_matching_findings_for_the_greek_indicators_are_visible(pilot):
@@ -706,11 +704,8 @@ def test_gdp_gaps_list_what_the_samples_lack(gdp_run):
         # rescaled (a missing recording, not a defect: the real WDI crawl fetches the metadata of every indicator).
         ("gdp_usd_units", "unconfirmed_scale"),
         # ...which leaves WDI's cell empty, so the USD spread has a missing input everywhere;
-        ("spread_usd", "missing_input"),
-        # Finding (units.py, not Eltiro matching): OECD's local-currency series carries its currency code as unit ("JPY
-        # x10^6", "USD x10^6"); units.py never maps a currency code to XDC (the same text means another currency in
-        # another country), so with OECD bound the local-currency spread is a unit_mismatch in every Japan and USA cell.
-        ("spread_lcu", "unit_mismatch")}
+        ("spread_usd", "missing_input")}
+    # No local-currency spread gap: OECD's currency code ("JPY x10^6", "USD x10^6") is its country's XDC (301).
     assert {g["entity"] for g in gaps if g["reason"] == "entity_unavailable"} == {"DEU", "FRA", "GBR"}
     # Gaps are reported, never filled: the cells are empty, not zero.
     units = {(r["source"], r["country"], r["period"].year): r["value"] for r in rows if r["symbol"] == "gdp_usd_units"}
@@ -718,13 +713,13 @@ def test_gdp_gaps_list_what_the_samples_lack(gdp_run):
     # IMF (scale 1) and OECD (UNIT_MULT=6, confirmed) are rescaled to one USD: 5189197.544 x 10^6 = 5189197544000.
     assert units[IMF, "JPN", 2020] == Decimal(5189196607000) and units["intl-oecd", "JPN", 2020] == Decimal(5189197544000)
     assert all(r["value"] is None and r["spread_range"] is None for r in rows if r["symbol"] == "spread_usd")
-    assert all(r["value"] is None for r in rows if r["symbol"] == "spread_lcu" and r["country"] == "USA")
+    assert all(r["value"] is not None for r in rows if r["symbol"] == "spread_lcu" and r["country"] == "USA")
     # Finding (needs a WDI metadata recording for NY.GDP.MKTP.CD, not an Eltiro change): once that scale is confirmed the
     # USD spread over IMF (5189196607000), OECD (5189197.544 x 10^6) and WDI (5189197543645.38) for JPN 2020 would be
     # median 5189197543645.38, range 5189197544000 - 5189196607000 = 937000; today none of it is output.
 
 
-def test_source_spread_of_local_currency_is_empty_while_oecd_unit_is_a_currency_code(pilot, gdp_run):
+def test_source_spread_of_local_currency_includes_the_oecd_currency_code_series(pilot, gdp_run):
     _, rows, _, gaps = gdp_run
     imf = _imf_values("weo_JPN_NGDP_2020-2024.csv", "NGDP", {"JPN"})
     wdi = {int(i["date"]): Decimal(str(i["value"])) for i in pilot["wdi_rows"]
@@ -732,15 +727,17 @@ def test_source_spread_of_local_currency_is_empty_while_oecd_unit_is_a_currency_
     # JPN 2020: IMF 554074300000000 and WDI 554074400000000 (both full local-currency values): before 814 their spread
     # was IMF -50000000 and WDI +50000000 (median = mean of the two, range 100000000).
     assert (imf["JPN", 2020], wdi[2020]) == (Decimal(554074300000000), Decimal(554074400000000))
-    # Finding (units.py, see test_gdp_gaps_list_what_the_samples_lack): now that OECD's local-currency series is a gdp_lcu
-    # candidate and the person bound it, its unit ("JPY x10^6") differs from IMF's and WDI's XDC, and require_same_unit
-    # leaves every Japan and USA cell of the spread empty. The sources are still output, one row per source and year.
+    # 301: OECD's local-currency unit ("JPY x10^6", "USD x10^6") is the country's XDC, so it is subtracted too.
     spread = [r for r in rows if r["symbol"] == "spread_lcu"]
     assert {(r["source"], r["country"]) for r in spread} == {
         (IMF, "JPN"), ("intl-wdi", "JPN"), ("intl-oecd", "JPN"), ("intl-wdi", "USA"), ("intl-oecd", "USA")}
-    assert all(r["value"] is None and r["spread_range"] is None for r in spread)
-    assert {(g["country"], g["period"][:4]) for g in gaps if g["symbol"] == "spread_lcu"} == {
-        (country, str(year)) for country in ("JPN", "USA") for year in range(2020, 2025)}
+    assert not any(g["symbol"] == "spread_lcu" for g in gaps)
+    # JPN 2020: OECD 554074400 x 10^6 equals WDI, so the median is that value and only IMF differs.
+    jpn = {r["source"]: (r["value"], r["spread_range"]) for r in spread
+           if r["country"] == "JPN" and r["period"].year == 2020}
+    assert jpn == {IMF: (Decimal(-100000000), Decimal(100000000)), "intl-wdi": (Decimal(0), Decimal(100000000)),
+                   "intl-oecd": (Decimal(0), Decimal(100000000))}
+    assert all(r["value"] is not None and r["spread_range"] is not None for r in spread)
 
 
 # ---------------------------------------------------------------- V07: Greek deficit revision chain
@@ -802,8 +799,8 @@ def test_greek_run_orders_releases_by_release_time_and_marks_the_code_correspond
     # revision_delta is relative to the series' first release. The code change splits the chain in two series (the
     # person decided to keep the original code, 2026-11-20), so the baseline restarts at 2010-04:
     # GGB_NGDP: -6.398 - (-4.509) = -1.889; GGXCNL_NGDP: -13.584 - (-12.866) = -0.718, -15.424 - (-12.866) = -2.558, ...
-    # Finding (Eltiro, design): an indicator cannot bind two series as one revision chain, so revision_delta does not
-    # run from 2009-04 across the code change. The correspondence is only written on the rows (note), not used.
+    # The V07 demand declares no `revision_chains`, so revision_delta does not run from 2009-04 across the code change
+    # (a declared chain would; CHRYSANTHEMUM 302). The correspondence written on the rows (note) is not used.
     delta = {r["release_id"]: r["value"] for r in rows if r["symbol"] == "revision_delta" and r["source"] == IMF
              and r["period"].year == 2009}
     assert delta == {
@@ -890,21 +887,15 @@ def test_license_gate_refuses_the_whole_gdp_package_naming_the_no_outflow_source
         _package(pilot, gdp_run, pilot["real_registry"])
     # Lineage of the run: IMF (raw_ok), OECD and WDI (no_outflow). The refusal names exactly the no_outflow ones.
     assert _lineage(gdp_run) == {IMF, "intl-oecd", "intl-wdi"}
-    # Finding (see the next test): `check_rows` raises at the first offending row, so only that row's no_outflow source
-    # is named (license_gate.check_rows raises inside its row loop), never the raw_ok IMF and not the other no_outflow
-    # source. Which row is first depends on the order of the bound series, which the executor takes in match order and
-    # 814 changed (unit ranking: WDI's US dollar series no longer ties with OECD's, which used to come first; OECD's
-    # local-currency series is bound too). WDI is the one named now (before: OECD); I did not trace the row order
-    # further than that, the observed result is what is asserted.
-    assert (error.value.code, error.value.sources) == ("no_outflow", ("intl-wdi",))
+    # `check_rows` collects the violations of all rows before refusing, so every no_outflow source is named (sorted),
+    # never the raw_ok IMF.
+    assert (error.value.code, error.value.sources) == ("no_outflow", ("intl-oecd", "intl-wdi"))
     # Nothing was written: no data file and no partial bundle (receipts of intake are the only outbox files).
     assert sorted((root / "consumer" / "outbox").rglob("*")) == before
 
 
 def test_license_gate_names_each_no_outflow_source_of_the_gdp_lineage(pilot, gdp_run):
-    # Finding (Eltiro license gate, diagnostics): `check_rows` stops at the first row that has a no_outflow source, so
-    # the whole-package refusal above names only that row's sources, not every no_outflow source of the lineage.
-    # It is fail-closed (nothing is written), so this is a reporting gap, not a leak. Checking the rows of one source at
+    # The whole-package refusal above names every no_outflow source of the lineage. Checking the rows of one source at
     # a time shows each source's own level under the real registry.
     root = pilot["root"]
     _, rows, citations, _ = gdp_run
@@ -1009,9 +1000,9 @@ def test_gap_reports_and_scorer_state(pilot, gdp_run, v07_run):
     assert kinds["greece-deficit-revision-chain"] == {"deficit_pct_gdp": set(), "debt_eur": set(), "deficit_eur": set()}
     gold = [load_gold(GOLD / f"{name}.yaml") for name in reports]
     scored = score_matches(gold, records, load_thresholds(ROOT / "eval/eltiro/thresholds.yaml"))
-    # Gold for #002 and V07 was verified against R2 generation 92 (2026-12-01). Every candidate that is not rejected
-    # counts as a prediction, so precision stays far below the 0.95 threshold: 0.4 reports the score and does not gate on
-    # it (owner decision 2026-12-01); the scoring scope is a 0.5 item.
+    # Gold for #002 and V07 was verified against R2 generation 92 (2026-12-01). Predictions are the confirmed and
+    # automatically bound candidates, else each indicator's first one (CHRYSANTHEMUM-401). It still does not pass here
+    # (precision and recall below threshold); the report is not a gate (owner decision 2026-12-01).
     assert scored.overall.evaluated is True and scored.passed is False
     assert scored.overall.recall is not None and scored.overall.precision is not None
     # Which verified gold entries have exactly that series in the recorded samples (complete SeriesIdentity).

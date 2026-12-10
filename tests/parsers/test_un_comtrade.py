@@ -1,7 +1,8 @@
 """UN Comtrade parser on the synthetic samples (tests/fixtures/comtrade; no real Comtrade data is committed).
 
-The sample files cover 2022–2023 in one response; ``data_bytes`` cuts them to one year, the way the crawler asks
-(one reporter-partner-year per request). ``release_bytes`` rewrites the one-year getDA samples to another year.
+The sample files cover 2022–2023 in one response, the way the crawler asks (all years of a reporter-partner pair
+per request); ``data_bytes`` keeps the rows of the years it is given. ``release_bytes`` rewrites the one-year getDA
+samples to another year.
 """
 
 from __future__ import annotations
@@ -29,8 +30,9 @@ def release_url(reporter, year):
     return f"{BASE}public/v1/getDA/C/A/HS?reporterCode={reporter}&period={year}"
 
 
-def data_url(reporter, partner, year):
-    return (f"{BASE}data/v1/get/C/A/HS?reporterCode={reporter}&partnerCode={partner}&period={year}"
+def data_url(reporter, partner, *years):
+    period = ",".join(map(str, years))
+    return (f"{BASE}data/v1/get/C/A/HS?reporterCode={reporter}&partnerCode={partner}&period={period}"
             "&flowCode=X,M&cmdCode=TOTAL&partner2Code=0&customsCode=C00&motCode=0")
 
 
@@ -43,15 +45,15 @@ def _dump(doc):
     return json.dumps(doc, indent=1).encode()
 
 
-def data_doc(reporter, partner, year):
-    """The synthetic response of one reporter-partner-year: the rows of that period only."""
+def data_doc(reporter, partner, *years):
+    """The synthetic response of one reporter-partner pair: the rows of those periods only."""
     doc = _doc(f"data_{reporter}_{partner}_2022-2023.json")
-    doc["data"] = [row for row in doc["data"] if row["period"] == str(year)]
+    doc["data"] = [row for row in doc["data"] if row["period"] in {str(year) for year in years}]
     return doc
 
 
-def data_bytes(reporter, partner, year):
-    return _dump(data_doc(reporter, partner, year))
+def data_bytes(reporter, partner, *years):
+    return _dump(data_doc(reporter, partner, *years))
 
 
 def release_doc(reporter, year, *, revised=False):
@@ -113,34 +115,31 @@ def test_plugin_is_discovered():
     assert discover_parsers()[("un_comtrade", "*")] is UnComtradeParser
 
 
-def test_total_rows_keep_primary_cif_and_fob_verbatim():
+def test_total_rows_keep_only_primary_value_and_identifiers_in_dims():
     parsed = parse(sample(842, 156, 2023))
     assert not parsed.warnings
     by_flow = {o.dims["flow"]: o for o in parsed.observations}
     assert set(by_flow) == {"X", "M"}
     export, imports = by_flow["X"], by_flow["M"]
-    # Export: primaryValue = fobvalue, cifvalue is null in the source, so the key is absent (never 0).
+    # primaryValue is the value, verbatim; cif/fob stay in the raw snapshot and never enter dims (not identity).
     assert export.value == Decimal("4000000000.0") and str(export.value) == "4000000000.0"
-    assert "cifvalue" not in export.dims and export.dims["fobvalue"] == "4000000000.0"
-    # Import: primaryValue = cifvalue; both values are stored.
     assert imports.value == Decimal("5250000000.0")
-    assert (imports.dims["cifvalue"], imports.dims["fobvalue"]) == ("5250000000.0", "5000000000.0")
     for obs in parsed.observations:
-        assert obs.dims | {"cifvalue": "", "fobvalue": ""} == {
-            "reporter": "842", "partner": "156", "partner2": "0", "flow": obs.dims["flow"], "year": "2023",
-            "cmd": "TOTAL", "customs": "C00", "mot": "0", "classification": "H6", "cifvalue": "", "fobvalue": "",
-            "datasetChecksum": "100842",
+        # Identifiers only: no amount, no release marker, and the year is time_label rather than a dimension.
+        assert obs.dims == {
+            "reporter": "842", "partner": "156", "partner2": "0", "flow": obs.dims["flow"],
+            "cmd": "TOTAL", "customs": "C00", "mot": "0", "classification": "H6",
         }
         assert (obs.unit, obs.area_code, obs.time_label, obs.granularity) == ("USD", "842", "2023", TimeGranularity.year)
         assert (obs.time_start, obs.time_end) == (date(2023, 1, 1), date(2023, 12, 31))
         assert (obs.source_id, obs.table_key, obs.dataset_key) == (
-            "intl-comtrade", "total_842_156_2023", "intl-comtrade:total_842_156_2023")
+            "intl-comtrade", "total_842_156", "intl-comtrade:total_842_156")
         assert obs.note is None
     assert (export.indicator, export.indicator_code, imports.indicator, imports.indicator_code) == (
         "Exports", "X", "Imports", "M")
     assert [o.locator for o in parsed.observations] == ["row=1", "row=2"]
     dataset, = parsed.datasets
-    assert dataset.extras == {"reporter": 842, "partner": 156, "year": 2023, "cmdCode": "TOTAL"}
+    assert dataset.extras == {"reporter": 842, "partner": 156, "cmdCode": "TOTAL"}
 
 
 def test_release_comes_from_the_getda_record_in_the_meta():
@@ -149,7 +148,7 @@ def test_release_comes_from_the_getda_record_in_the_meta():
     revised = parse(sample(842, 156, 2023), releases=releases(842, 2023, revised=True))
     assert {(o.release_id, o.released_at) for o in revised.observations} == {
         ("2084220230120219@2024-06-01T00:00:00", date(2024, 6, 1))}
-    assert {o.dims["datasetChecksum"] for o in revised.observations} == {"999999"}
+    assert all("datasetChecksum" not in o.dims for o in revised.observations)
 
 
 def test_release_date_is_the_date_part_of_last_released_with_seven_fraction_digits():
@@ -225,17 +224,17 @@ def test_zero_is_kept_as_a_real_value():
     doc["data"][0]["primaryValue"] = 0
     doc["data"][0]["fobvalue"] = 0
     export = next(o for o in parse(sample(842, 156, 2023, data=_dump(doc))).observations if o.dims["flow"] == "X")
-    assert export.value == 0 and export.note is None and export.dims["fobvalue"] == "0"
+    assert export.value == 0 and export.note is None and "fobvalue" not in export.dims
 
 
-def test_the_merged_two_year_sample_splits_into_one_table_per_year():
+def test_the_merged_two_year_sample_is_one_table_for_the_pair():
     item = sample(842, 156, 2023, data=(FIXTURES / "data_842_156_2022-2023.json").read_bytes())
     parsed = parse(item)
     assert len(parsed.observations) == 4
-    assert {o.table_key for o in parsed.observations} == {"total_842_156_2022", "total_842_156_2023"}
+    assert {o.table_key for o in parsed.observations} == {"total_842_156"}
     # 2022 has no getDA record in this meta, so only 2023 carries a release.
     assert {o.time_label: o.release_id for o in parsed.observations} == {"2022": None, "2023": RELEASE_842_2023}
-    assert len(parsed.datasets) == 2
+    assert len(parsed.datasets) == 1
 
 
 def test_getda_snapshot_only_marks_the_release():

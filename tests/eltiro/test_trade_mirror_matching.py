@@ -108,10 +108,10 @@ def test_both_indicators_have_comtrade_candidates_of_the_right_flow(world):
     result = by_indicator(world["run"](demand()))
     for key, flow in (("exports_usd", "X"), ("imports_usd", "M")):
         comtrade = [r for r in result[key] if r.series.source_id == "intl-comtrade"]
-        # Every Comtrade series of that flow: 6 reporters x 2 years in the sample. The Japan-US pair is not one of them
-        # (not recorded), so "a Comtrade candidate" is asserted, not that particular pair.
+        # Every Comtrade series of that flow: one per reporter in the sample (the year is not in the table key). The
+        # Japan-US pair is not one of them (not recorded), so "a Comtrade candidate" is asserted, not that pair.
         assert comtrade and {r.series.indicator_code for r in comtrade} == {flow}
-        assert len(comtrade) == len(REPORTERS) * len(YEARS)
+        assert len(comtrade) == len(REPORTERS)
         assert all(r.reason.startswith("keyword overlap") and "preferred source +0.02" in r.reason for r in comtrade)
 
 

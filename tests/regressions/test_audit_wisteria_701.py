@@ -95,7 +95,8 @@ def test_perfect_missing_wrong_and_counterexample_bindings(synthetic_gold):
     assert missing.overall.precision == 1 and missing.overall.recall == 0.5
     assert missing.overall.false_negatives == 1 and not missing.passed
     assert any("second" in failure for failure in missing.overall.failures)
-    wrong = make_match(series=make_series(table_key="unlisted"))
+    wrong = make_match(series=make_series(table_key="unlisted"), auto_bind=True,
+                       compatibility={"methodology": "same", "unit": "same", "survey": "same"})
     report = score_matches([gold], [*records_for(gold, ["first", "second"]), wrong], thresholds)
     assert report.overall.precision == pytest.approx(2 / 3)
     assert report.overall.recall == 1 and report.overall.false_positives == 1

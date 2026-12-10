@@ -3,7 +3,9 @@
 Flow (``--mode run``, the default): validate arguments -> read-only restore (as cloud_qa) -> inject the named demands
 from the repository -> profiles -> deterministic matching (no vector, no model) -> unconfirmed run -> [confirmation
 list: confirm/reject, run, package behind the license gate] -> gap report. The summary never contains observation
-values; the output package is copied to the output directory only when the license gate passes and every source in its
+values: dimensions are shown only for whitelisted keys, and before anything is written the rendered summary is scanned
+for the values of every candidate (a hit fails the run with ``summary_has_observation_value`` and creates no output).
+The output package is copied to the output directory only when the license gate passes and every source in its
 lineage is ``raw_ok``.
 
 ``--mode refresh``: choose the latest generation N and the one before it, P, from the history -> restore P -> inject,
@@ -26,11 +28,14 @@ import tempfile
 import traceback
 from collections import Counter
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from time import monotonic
 
 import yaml
 from cloud_qa import Failure, generation_history, quiet, restore_generation, restore_latest
+
+from datumoj.eltiro.report_safety import SUMMARY_DIMENSIONS
 
 ROOT = Path(__file__).resolve().parents[1]
 DEMANDS_DIR = ROOT / "eval/eltiro/demands"
@@ -49,6 +54,14 @@ GAP_KEYS = ("symbol", "reason", "entity")
 MODES = ("run", "refresh")
 # Eltiro's own directories under the data root; everything else there belongs to the restored Rikolto replica.
 ELTIRO_STATE = ("eltiro", "consumer")
+# The summary check only looks for numbers of at least this many digits: shorter ones (years, ISO numeric and
+# classification codes, counts, confidence) cannot be told from identifiers. The whitelist is the main defence; the
+# scan is a tripwire for what the whitelist lets through and cannot see small values such as a percentage.
+MIN_VALUE_DIGITS = 7
+# ASCII boundaries on purpose: ``\w`` also takes kanji and kana, which would hide a number written next to them.
+NUMBER_TOKEN = re.compile(r"(?<![0-9A-Za-z_.])\d+(?:\.\d+)?(?:[eE][+-]?\d+)?(?![0-9A-Za-z_])")
+SUMMARY_LEAK = "summary_has_observation_value"
+MAX_NEEDLE_ROWS = 10**7
 
 
 def parse_demands(text):
@@ -91,7 +104,8 @@ def load_bindings(value, bindings_dir, demand_ids):
     for entry in entries:
         dimensions = entry.get("dimensions") if isinstance(entry, dict) else None
         if (not isinstance(entry, dict) or set(entry) != BINDING_KEYS
-                or not all(text(entry[key]) for key in BINDING_KEYS - {"dimensions"})
+                or not all(text(entry[key]) for key in BINDING_KEYS - {"dimensions", "indicator_code"})
+                or not (entry["indicator_code"] is None or text(entry["indicator_code"]))  # null: series without a code
                 or not isinstance(dimensions, dict) or len(dimensions) > 16
                 or not all(text(k) and text(v) for k, v in dimensions.items())
                 or entry["demand"] not in demand_ids):
@@ -104,7 +118,10 @@ def load_bindings(value, bindings_dir, demand_ids):
 
 
 def hit(record, entry):
-    """A candidate is the listed one when key, source and code are equal and every listed dimension is equal."""
+    """A candidate is the listed one when key, source and code are equal and every listed dimension is equal.
+
+    A null code is not a wildcard: ``None`` equals only the ``None`` of a series that has no indicator code.
+    """
     series = record.series
     return ((record.indicator_key, series.source_id, series.indicator_code)
             == (entry["indicator"], entry["source_id"], entry["indicator_code"])
@@ -115,12 +132,19 @@ def cap(value):
     return None if value is None else value[:TEXT_CAP]
 
 
+def public_dimensions(dimensions):
+    """(whitelisted dimensions, number of the others): the values of other keys never reach the summary."""
+    kept = {key: value for key, value in sorted(dimensions.items()) if key.lower() in SUMMARY_DIMENSIONS}
+    return kept, len(dimensions) - len(kept)
+
+
 def candidate_view(record, profile):
     series = record.series
     scale = profile.scale if profile is not None else None
+    dimensions, omitted = public_dimensions(series.fixed_dimensions)
     return {
         "indicator": record.indicator_key, "source_id": series.source_id, "table_key": series.table_key,
-        "indicator_code": series.indicator_code, "fixed_dimensions": dict(sorted(series.fixed_dimensions.items())),
+        "indicator_code": series.indicator_code, "fixed_dimensions": dimensions, "omitted_dimensions": omitted,
         "availability": profile.availability if profile is not None else None,
         "unit": profile.unit if profile is not None else None,
         "scale": {"multiplier": scale.multiplier if scale else None, "evidence": cap(scale.evidence) if scale else None},
@@ -293,10 +317,80 @@ def skipped_view(skipped):
         for item in skipped[:100]]}
 
 
-def write_summary(output, summary):
+def plain_number(text):
+    """The digits of a finite number without sign, exponent or zeros after the point ('6000000000.0' -> '6000000000')."""
+    try:
+        number = Decimal(text)
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+    if not number.is_finite() or abs(number.adjusted()) > 40:
+        return None
+    return format(abs(number).normalize(), "f")
+
+
+def value_like(text):
+    """The plain form of ``text`` when it is long enough to be taken for an observation value, else None."""
+    plain = plain_number(text) if isinstance(text, (str, Decimal)) and len(str(text)) <= 64 else None
+    return plain if plain is not None and len(plain.replace(".", "")) >= MIN_VALUE_DIGITS else None
+
+
+def summary_needles(observations, records):
+    """What the summary must not contain, from every candidate of the round (also those that are rejected or never run).
+
+    The observation values of each candidate series come from the observation store, not from a run: only a run's
+    values end up in the package, and a candidate that is never confirmed has none. Also the numeric values of the
+    dimensions the whitelist leaves out. Any failing or truncated query fails the run: a check that cannot see stays shut.
+    """
+    from datumoj.eltiro.contracts import BATCH_QUERY_TIMEOUT_S
+    from datumoj.eltiro.models import series_dimension_count_sql
+
+    def quote(text):
+        return "'" + text.replace("'", "''") + "'"
+
+    needles, done = set(), set()
+    for record in records:
+        series = record.series
+        needles.update(plain for key, value in series.fixed_dimensions.items()
+                       if key.lower() not in SUMMARY_DIMENSIONS and (plain := value_like(value)))
+        identity = (series.source_id, series.table_key, series.indicator, series.indicator_code,
+                    tuple(sorted(series.fixed_dimensions.items())))
+        if identity in done:
+            continue
+        done.add(identity)
+        where = [f"source_id = {quote(series.source_id)}", f"table_key = {quote(series.table_key)}",
+                 f"indicator = {quote(series.indicator)}",
+                 "indicator_code IS NULL" if series.indicator_code is None else
+                 f"indicator_code = {quote(series.indicator_code)}",
+                 f"{series_dimension_count_sql(quote)} = {len(series.fixed_dimensions)}", "value IS NOT NULL"]
+        for key, value in sorted(series.fixed_dimensions.items()):
+            pointer = "/" + key.replace("~", "~0").replace("/", "~1")
+            where.append(f"json_extract_string(dims, {quote(pointer)}) = {quote(value)}")
+        result = observations.query_readonly("SELECT DISTINCT value FROM observations WHERE " + " AND ".join(where),
+                                             max_rows=MAX_NEEDLE_ROWS, timeout_s=BATCH_QUERY_TIMEOUT_S)
+        needles.update(plain for (value,) in result.rows if (plain := value_like(value)))
+    return needles
+
+
+def check_summary(text, needles):
+    """Fixed failure when any number of ``text`` equals a needle; the number itself is never reported."""
+    found = {plain for token in NUMBER_TOKEN.findall(text) if (plain := plain_number(token))}
+    if found & needles:
+        raise Failure(SUMMARY_LEAK)
+
+
+def write_outputs(output, summary, needles, packages=()):
+    """The only way out of this script: render, check, and only then create the output directory.
+
+    Nothing is created when the check fails, so there is nothing for the upload step to find either.
+    """
     summary["no_observation_values"] = True
-    (output / "summary.json").write_text(json_text(summary) + "\n", encoding="utf-8")
-    (output / "summary.md").write_text(markdown(summary), encoding="utf-8")
+    text, report = json_text(summary) + "\n", markdown(summary)
+    check_summary(text + report, needles)
+    output.mkdir(parents=True, exist_ok=True)
+    for demand_id, path in packages:
+        shutil.copytree(path, output / "packages" / demand_id)
+    (output / "summary.json").write_text(text, encoding="utf-8")
+    (output / "summary.md").write_text(report, encoding="utf-8")
 
 
 def new_summary(schema, bindings, models_note):
@@ -354,9 +448,10 @@ def execute(root, ids, sources, bindings, output, generation, mark, counts, mode
             for demand_id, demand in active.items():
                 if not entries[demand_id]:
                     continue
-                accepted[demand_id]["bindings"] = [{**{k: e[k] for k in sorted(BINDING_KEYS - {"dimensions"})},
-                                                    "dimensions": e["dimensions"], "candidates_hit": e["hits"]}
-                                                   for e in entries[demand_id]]
+                accepted[demand_id]["bindings"] = [
+                    {**{k: e[k] for k in sorted(BINDING_KEYS - {"dimensions"})},
+                     **dict(zip(("dimensions", "omitted_dimensions"), public_dimensions(e["dimensions"]), strict=True)),
+                     "candidates_hit": e["hits"]} for e in entries[demand_id]]
                 record = execute_run(demand)
                 accepted[demand_id]["confirmed_run"] = run_view(root, record, demand)
                 mark("package", demands=len(active))
@@ -367,7 +462,7 @@ def execute(root, ids, sources, bindings, output, generation, mark, counts, mode
                                            consumers=consumers, demands=demands)
                 except LicenseGateError as exc:
                     counts["refused"] += 1
-                    gate.update(status="refused", code=exc.code, sources=list(exc.sources))
+                    gate.update(status="refused", **json.loads(json.dumps(exc.public())))
                 else:
                     ok, reason, others = upload_decision(levels, delivery["row_count"])
                     gate.update(status="passed", row_count=delivery["row_count"], file_count=delivery["file_count"],
@@ -377,11 +472,13 @@ def execute(root, ids, sources, bindings, output, generation, mark, counts, mode
                         gate["package"] = f"packages/{demand_id}"
                 accepted[demand_id]["license_gate"] = gate
         mark("gaps", demands=len(active))
+        every = []  # all candidates of the round, whatever their confirmation: the check scans for their values
         with SQLiteProfileStore(root) as profiles, SQLiteMatchStore(root) as matches:
             for demand_id, demand in active.items():
                 item = accepted[demand_id]
                 item["version"] = demand.version
                 records = matches.for_demand(demand.id, demand.version, generation)
+                every.extend(records)
                 report = gap_report(demand, generation, consumer=consumers[demand.consumer], matches=matches,
                                     profiles=profiles, registry=registry, data_dir=root)
                 gaps = {i["key"]: i for i in report["indicators"]}
@@ -397,12 +494,11 @@ def execute(root, ids, sources, bindings, output, generation, mark, counts, mode
                         "gap_report": {"bound_sources": found["bound_sources"],
                                        "gaps": [g["kind"] for g in found["gaps"]],
                                        "possible_sources": found["possible_sources"]}})
+        with open_generation_views(root) as views:
+            needles = summary_needles(views.observations, every)
     mark("artifacts", packages=len(packages))
-    output.mkdir(parents=True, exist_ok=True)
-    for demand_id, path in packages:
-        shutil.copytree(path, output / "packages" / demand_id)
     counts["packages"] = len(packages)
-    write_summary(output, summary)
+    write_outputs(output, summary, needles, packages)
 
 
 def refresh_generations(data_dir):
@@ -524,7 +620,9 @@ def execute_refresh(data_dir, ids, sources, bindings, output, result, mark, mark
         mark("refresh", demands=len(active))
         first = refresh()
         counts.update(rematched=first.rematched, reused=first.carried, alerts=first.alerts)
-        counts["candidates"] = sum(len(matches.for_demand(d.id, d.version, latest)) for d in active.values())
+        every = [r for d in active.values() for r in matches.for_demand(d.id, d.version, latest)]
+        counts["candidates"] = len(every)
+        needles = summary_needles(views.observations, every)
         raised = alert_view(alerts, latest)
         mark("gaps_after", demands=len(active))
         after = gap_kinds(root, latest, active, consumers, registry)
@@ -547,8 +645,7 @@ def execute_refresh(data_dir, ids, sources, bindings, output, result, mark, mark
         "timings_s": {phase: round(end - start, 1) for (phase, start), (_, end) in zip(marks, marks[1:], strict=False)},
         "demands": items,
     }
-    output.mkdir(parents=True, exist_ok=True)
-    write_summary(output, summary)
+    write_outputs(output, summary, needles)
     if counts["retry_alerts"]:
         raise Failure("retry_alerts_not_zero")
 

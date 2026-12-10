@@ -74,7 +74,9 @@ jobs:
             *) exit 1 ;;
           esac
           uv run --frozen python scripts/eltiro_cloud.py "$RUNNER_TEMP/eltiro-data" "$RUNNER_TEMP/eltiro-output" --demands="$DEMANDS" ${binding_args[@]+"${binding_args[@]}"} ${mode_args[@]+"${mode_args[@]}"}
+      # Only after the script step succeeded: a failed summary check (exit status 1, no output directory) uploads nothing.
       - name: Upload value-free summary (and the package only when the license gate passed)
+        if: success()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: eltiro-run

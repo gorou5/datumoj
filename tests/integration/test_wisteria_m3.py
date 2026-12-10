@@ -21,9 +21,9 @@ What m3 CAN show:
 - The score of the matcher (candidates as proposed) and of the person's decisions is reported, never gated (0.4).
 
 What m3 can NOT show (details and the owner of each fix are in results/DATUMOJ-WISTERIA-904/summary.md):
-- No output package is delivered at all: #002 and V07 are refused by the real licenses; #003 and #004 cannot be packaged
-  because the package step does not support their output fields (reporter, partner, valuation, month). So differences
-  (diff.json), a delivered gap report, and the WTO attribution / ODbL notice in a real package are not shown.
+- No package with data is delivered: #002 and V07 are refused by the real licenses; #003 and #004 are packaged
+  (CHRYSANTHEMUM-201 added reporter, partner, valuation, month) but their runs are empty. So differences between data
+  (diff.json) and the WTO attribution / ODbL notice in a real package are not shown.
 - #003's mirror difference is empty: the samples hold no Japan-USA Comtrade pair, and nothing is confirmed for it.
 - DEVIATION from "all samples in one generation": the two census CSVs (48,350 series each) are parsed but not written into
   the generation. A first run that wrote them had not finished after 20 minutes (which step is slow was not located), one
@@ -99,7 +99,9 @@ PILOTS = (GDP, V07, V13, MIRROR)
 COMTRADE_FILES = ((842, 156), (156, 842), (276, 251), (251, 276), (392, 410), (410, 392))
 ESTAT_FILES = {"000013168605": ("000013168605_jinsui_pref_population_2000-2020.xlsx", 4),
                "000031720773": ("000031720773_ecensus2016_t02_tokyo.csv", 1),
-               "000031721271": ("000031721271_ecensus2016_t02_osaka.csv", 1)}
+               "000031721271": ("000031721271_ecensus2016_t02_osaka.csv", 1),
+               "000032189776": ("000032189776_maikin_genkou.csv", 1),
+               "000031981250": ("000031981250_maikin_juurai.csv", 1)}
 POPULATION = "000013168605"
 # The gold entries (ids) the person confirms in each pilot: exactly gold's verified positives that the recorded
 # samples hold. #002's other six (OECD DEU/FRA/GBR) exist only in R2 generation 92, the OECD sample has JPN and USA.
@@ -141,7 +143,7 @@ def _wto_item(spec):
 
 
 def _estat_items(spec):
-    """The three recorded e-Stat files with the registered table entries as parser meta: {stat_inf_id: item}."""
+    """The five recorded e-Stat files with the registered table entries as parser meta: {stat_inf_id: item}."""
     out = {}
     for index, table in enumerate(spec.scope["tables"]):
         name, kind = ESTAT_FILES[table["stat_inf_id"]]
@@ -345,15 +347,16 @@ def test_generation_holds_every_recorded_source_from_the_real_parsers(m3):
     for p in m3["profiles"]:
         by_source.setdefault(p.series.source_id, []).append(p)
     assert {source: len(items) for source, items in by_source.items()} == {
-        EUROSTAT: 7, COMTRADE: 24, IMF: 5, OECD: 4, WDI: 2, WTO: 20, ESTAT: 2}
-    # Comtrade: 3 country pairs in both directions x 2 years x 2 flows; the synthetic samples have no Japan-USA pair.
+        EUROSTAT: 7, COMTRADE: 12, IMF: 5, OECD: 4, WDI: 2, WTO: 2, ESTAT: 2}
+    # Comtrade: 3 country pairs in both directions x 2 flows (both years in each); no Japan-USA pair in the samples.
     pairs = {(p.series.fixed_dimensions["reporter"], p.series.fixed_dimensions["partner"]) for p in by_source[COMTRADE]}
     assert pairs == {(str(a), str(b)) for a, b in COMTRADE_FILES}
-    # WTO: ITS_MTV_AX / AM x ten years; the six reporters are the areas of each series (the reporter is not in the
+    # WTO: ITS_MTV_AX / AM; the ten years are the time of each series, not an identity dimension (series-identity/3), so
+    # there are two series, not twenty. The six reporters are the areas of each series (the reporter is not in the
     # series identity, the partner is the world: "000").
     assert {(p.series.indicator_code, p.series.fixed_dimensions["partner"]) for p in by_source[WTO]} == {
         ("ITS_MTV_AX", "000"), ("ITS_MTV_AM", "000")}
-    assert {p.series.fixed_dimensions["year"] for p in by_source[WTO]} == {str(y) for y in range(2015, 2025)}
+    assert all("year" not in p.series.fixed_dimensions for p in by_source[WTO])
     assert {tuple(p.areas) for p in by_source[WTO]} == {("156", "250", "276", "392", "410", "840")}
     assert {p.series.table_key for p in by_source[ESTAT]} == {POPULATION}
     # All of it is one generation, and every observation was read from recorded bytes (counts of the parsers).
@@ -362,15 +365,16 @@ def test_generation_holds_every_recorded_source_from_the_real_parsers(m3):
 
 
 def test_estat_samples_hold_no_wage_table(m3):
-    # The three recorded e-Stat files (the census CSVs are parsed here but not written, see the docstring): population and
-    # the 2016 economic census only. No 毎月勤労統計 / 現金給与 anywhere, which is why #004 has nothing to bind.
+    # Five recorded e-Stat files; the census CSVs and (since CHRYSANTHEMUM-503) the two 毎月勤労統計 samples are parsed
+    # here but not written (see the docstring), so this checkpoint's generation still gives #004 nothing to bind.
     counts = {stat_inf_id: len(item[2].observations) for stat_inf_id, item in m3["estat"].items()}
-    assert counts == {POPULATION: 2016, "000031720773": 48350, "000031721271": 48350}
-    texts = {text for _, _, result in m3["estat"].values() for o in result.observations
-             for text in (o.survey, o.indicator) if text}
-    assert not any("毎月勤労" in text or "現金給与" in text for text in texts)
+    assert counts == {POPULATION: 2016, "000031720773": 48350, "000031721271": 48350,
+                      "000032189776": 15, "000031981250": 14}
+    wage = {stat_inf_id for stat_inf_id, (_, _, result) in m3["estat"].items() for o in result.observations
+            if any("毎月勤労" in text or "現金給与" in text for text in (o.survey, o.indicator) if text)}
+    assert wage == {"000032189776", "000031981250"}
     assert {o.survey for _, _, result in m3["estat"].values() for o in result.observations} == {
-        "人口推計", "平成28年経済センサス‐活動調査"}
+        "人口推計", "平成28年経済センサス‐活動調査", "毎月勤労統計調査"}
 
 
 # ---------------------------------------------------------------- matching and decisions
@@ -379,13 +383,14 @@ def test_estat_samples_hold_no_wage_table(m3):
 def test_matching_is_deterministic_only_never_auto_binds_and_stays_under_max_k(m3):
     results = m3["results"]
     assert {demand_id: len(result.records) for demand_id, result in results.items()} == {
-        GDP: 66, V07: 37, V13: 2, MIRROR: 66}
+        GDP: 30, V07: 19, V13: 2, MIRROR: 18}
     for result in results.values():
         assert {r.tier for r in result.records} == {"deterministic"}
         assert not any(r.auto_bind for r in result.records)  # no demand text carries an official code
         assert not result.missing_evidence
-        # Not shown here: the MAX_K cut (907). The recorded samples never reach it (the largest group is 33 candidates,
-        # #003's exports_usd), so no record carries the cut note; only the real generation (R2) can exercise it.
+        # Not shown here: the MAX_K cut (907). The recorded samples never reach it (the largest group was 33 candidates,
+        # #003's exports_usd, before the year left the series identity; the groups only shrank since), so no record
+        # carries the cut note; only the real generation (R2) can exercise it.
         per_indicator = {}
         for r in result.records:
             per_indicator[r.indicator_key] = per_indicator.get(r.indicator_key, 0) + 1
@@ -425,21 +430,21 @@ def test_trade_mirror_candidates_findings(m3):
     records = m3["results"][MIRROR].records
     groups = _by_group(records)
     # Comtrade: one group per flow; the series of one flow all get the same score (907: reporter and partner are only in
-    # the dimensions, the table key is split by year), so the order among them is the identity order, not a decision.
+    # the dimensions and the table key), so the order among them is the identity order, not a decision.
     exports, imports = groups["exports_usd", COMTRADE, "X"], groups["imports_usd", COMTRADE, "M"]
-    assert (len(exports), len(imports)) == (12, 12)
+    assert (len(exports), len(imports)) == (6, 6)
     assert len({r.confidence for r in exports}) == 1 and len({r.confidence for r in imports}) == 1
     # The samples hold no Japan-USA pair (392/842 either way): the demand's own pair is a gap before any decision.
     pairs = {(r.series.fixed_dimensions["reporter"], r.series.fixed_dimensions["partner"]) for r in exports + imports}
     assert pairs == {(str(a), str(b)) for a, b in COMTRADE_FILES}
     assert ("392", "842") not in pairs and ("842", "392") not in pairs
-    # Finding (UN Comtrade parser 305 + `series_dimensions`): Eltiro takes every observation dimension except TIME_PERIOD
-    # as series identity (models.series_dimensions), and the Comtrade parser puts `fobvalue` (the value text) and
-    # `datasetChecksum` (the getDA release) into the dimensions. So the identity of a Comtrade series contains a value and a
-    # release marker; whether a revision then breaks the chain was not run here (only one release is recorded). The year is
-    # an identity dimension too (so is WTO's), hence one series per year: 24 Comtrade and 20 WTO series. The owners of 305
-    # and 306 decide whether the parsers or `series_dimensions` should keep such dimensions out of the identity.
-    assert all({"fobvalue", "datasetChecksum"} <= set(r.series.fixed_dimensions) for r in exports)
+    # Finding (UN Comtrade parser 305 + `series_dimensions`, fixed by series-identity/3): the parser used to put `fobvalue`
+    # (the value text) and `datasetChecksum` (the getDA release) into the dimensions, so the identity of a Comtrade series
+    # held a value and a release marker. Now the dimensions are identifiers only (no value field, no release marker, and
+    # the year is the time, not a dimension), and the table key no longer carries the year: 12 Comtrade series, as WTO's
+    # ten years are one series per indicator (2, not 20).
+    assert not any({"fobvalue", "cifvalue", "datasetChecksum", "year"} & set(r.series.fixed_dimensions)
+                   for r in exports + imports)
     # Finding (deterministic matching): the keyword tier cannot tell flows or partners apart. WTO's import series
     # (ITS_MTV_AM, partner 000 = world) are proposed for exports_usd and its export series for imports_usd, the negative
     # examples ("全球伙伴合计", "美国对日本出口") match no profile text, and e-Stat population tables come along as noise.
@@ -454,12 +459,13 @@ def test_trade_mirror_candidates_findings(m3):
 
 def test_wto_trade_series_come_along_as_gdp_and_debt_candidates(m3):
     # Finding (deterministic matching, 0.5): the recorded WTO series (merchandise exports and imports, a trade topic) are
-    # proposed for the GDP and debt indicators too, the main reason precision is low for #002 and V07: 40 of #002's 66 and 20
-    # of V07's 37 candidates (V07 had 17 without WTO, as m1 asserts). I did not trace which keyword brings them in. A person
+    # proposed for the GDP and debt indicators too, the main reason precision is low for #002 and V07: 4 of #002's 30 and 2
+    # of V07's 19 candidates (V07 had 17 without WTO, as m1 asserts); before the year left the series identity they were
+    # one series per year: 40 of 66 and 20 of 37. I did not trace which keyword brings them in. A person
     # rejects them (the simulated one does, see the decisions test); no gold entry lists them.
     results = m3["results"]
     wto = {demand_id: [r for r in result.records if r.series.source_id == WTO] for demand_id, result in results.items()}
-    assert {demand_id: len(records) for demand_id, records in wto.items()} == {GDP: 40, V07: 20, V13: 0, MIRROR: 40}
+    assert {demand_id: len(records) for demand_id, records in wto.items()} == {GDP: 4, V07: 2, V13: 0, MIRROR: 4}
     assert {r.indicator_key for r in wto[GDP]} == {"gdp_usd", "gdp_lcu"}
     assert {r.indicator_key for r in wto[V07]} == {"debt_eur"}
     assert len(results[V07].records) - len(wto[V07]) == 17
@@ -535,21 +541,19 @@ def test_gdp_gaps_report_what_the_samples_and_the_verified_gold_lack(runs):
         ("gdp_usd", "insufficient_sources"), ("gdp_lcu", "insufficient_sources"),
         # WDI's NY.GDP.MKTP.CD has no recorded metadata, so its scale is unconfirmed (as in m1) and the USD spread is empty.
         ("gdp_usd_units", "unconfirmed_scale"), ("spread_usd", "missing_input"),
-        # Finding (units.py, as m1): OECD's local-currency unit is a currency code ("JPY x10^6") that units.py does not map
-        # to XDC, so the local-currency spread is a unit_mismatch wherever OECD is bound next to WDI.
-        ("spread_lcu", "unit_mismatch"), ("spread_lcu", "insufficient_sources")}
+        # As m1 (301): OECD's currency code is its country's XDC, so no local-currency unit_mismatch.
+        ("spread_lcu", "insufficient_sources")}
     assert {(g["symbol"], g["entity"]) for g in gaps if g["reason"] == "entity_unavailable"} == {
         ("gdp_usd", "DEU"), ("gdp_usd", "FRA"), ("gdp_usd", "GBR"), ("gdp_lcu", "GBR")}
     assert all(set(g) == {"symbol", "reason"} for g in gaps if g["reason"] == "insufficient_sources"
                and g["symbol"] in ("gdp_usd", "gdp_lcu"))
     where = {key: {g["country"] for g in gaps if (g["symbol"], g["reason"]) == key} for key in (
-        ("spread_lcu", "insufficient_sources"), ("spread_lcu", "unit_mismatch"))}
-    assert where == {("spread_lcu", "insufficient_sources"): {"DEU", "FRA"},
-                     ("spread_lcu", "unit_mismatch"): {"JPN", "USA"}}
+        ("spread_lcu", "insufficient_sources"),)}
+    assert where == {("spread_lcu", "insufficient_sources"): {"DEU", "FRA"}}
     # Gaps are reported, never filled: the cells are empty, not zero.
     assert all(r["value"] is None for r in rows if r["symbol"] == "spread_usd")
     assert all(r["value"] is None for r in rows if r["symbol"] == "gdp_usd_units" and r["source"] == WDI)
-    assert all(r["value"] is None for r in rows if r["symbol"] == "spread_lcu" and r["source"] == OECD)
+    assert all(r["value"] is not None for r in rows if r["symbol"] == "spread_lcu" and r["source"] == OECD)
 
 
 # ---------------------------------------------------------------- V07 Greek deficit revision chain
@@ -588,8 +592,8 @@ def test_greek_run_orders_the_seven_imf_releases_and_keeps_the_eurostat_values(r
     # The only gaps: 2000 has no previous year (never filled with zero).
     assert {(g["symbol"], g["reason"], g["period"]) for g in gaps} == {
         ("debt_change", "incomplete_window", "2000-01-01"), ("stock_flow_adjustment", "missing_input", "2000-01-01")}
-    # Finding (Eltiro, design; same as m1): an indicator cannot bind two series as one revision chain, so revision_delta
-    # restarts at the code change (GGB_NGDP -> GGXCNL_NGDP) instead of running from 2009-04.
+    # Same as m1: the V07 demand declares no `revision_chains`, so revision_delta restarts at the code change
+    # (GGB_NGDP -> GGXCNL_NGDP) instead of running from 2009-04.
     delta = {r["release_id"]: r["value"] for r in rows if r["symbol"] == "revision_delta" and r["source"] == IMF
              and r["period"].year == 2009}
     assert delta["WEO-2009-APR"] == 0 and delta["WEO-2010-APR"] == 0
@@ -619,11 +623,11 @@ def test_japan_monthly_earnings_and_trade_mirror_run_empty_and_say_why(runs):
 
 def test_license_gate_refuses_gdp_and_v07_as_a_whole_and_writes_nothing(m3, runs, packages):
     # Real levels: #002's lineage is WDI, OECD, Eurostat (all no_outflow); V07's is IMF (raw_ok) and Eurostat (no_outflow).
-    # check_rows stops at the first offending row, so only that row's source is named (m1's Finding: Eltiro license gate,
-    # diagnostics; fail-closed, so a reporting gap, not a leak).
-    assert packages[GDP] == ("refused", "no_outflow", (WDI,))
+    # check_rows collects the violations of all rows, so every no_outflow source of the lineage is named (sorted).
+    assert packages[GDP] == ("refused", "no_outflow", (EUROSTAT, "intl-oecd", WDI))
     assert packages[V07] == ("refused", "no_outflow", (EUROSTAT,))
-    assert packages["outbox_unchanged"]  # the receipts of intake are the only outbox files
+    # Besides intake's receipts, only the two empty runs (#003, #004) have outbox directories.
+    assert {p.name for p in (m3["root"] / "consumer" / "outbox").iterdir() if p.is_dir()} == {V13, MIRROR}
     assert not (m3["root"] / "consumer" / "outbox" / GDP).exists() and not (m3["root"] / "consumer" / "outbox" / V07).exists()
     for demand_id in (GDP, V07):
         audit = json.loads((m3["root"] / "eltiro" / "runs" / f'{runs[demand_id][0]["run_id"]}.package-audit.json').read_bytes())
@@ -652,24 +656,24 @@ def test_gate_passes_the_raw_ok_rows_of_v07_and_refuses_its_no_outflow_rows(m3, 
             assert (error.value.code, error.value.sources) == ("no_outflow", (EUROSTAT,))
 
 
-def test_trade_mirror_and_v13_cannot_be_packaged_whatever_the_license(m3, runs, packages):
-    # Finding (Eltiro package step, 805): `_data_table` accepts only the identifier, number, unit and raw-text columns of the
-    # license gate plus the demand's own symbols and `year`. #003 asks for reporter, partner and valuation, #004 for month,
-    # so `package_run` raises ValueError("unsupported output field") for them even with an empty run, before any license
-    # check of data (there is none to check) and before the audit file is written. Fix: Eltiro's package step (and the
-    # executor's rows) should support these fields; until then neither demand can be delivered, with or without data.
+def test_trade_mirror_and_v13_empty_runs_are_packaged(m3, runs, packages):
+    # CHRYSANTHEMUM-201: the package step supports #003's reporter, partner and valuation and #004's month, so their empty
+    # runs are delivered as packages with every requested column and no rows.
     for demand_id in (V13, MIRROR):
-        assert packages[demand_id] == ("error", "unsupported output field")
+        assert packages[demand_id][0] == "delivered" and packages[demand_id][1]["row_count"] == 0
     symbols = {}
     for demand_id in (V13, MIRROR):
         demand = yaml.safe_load((DEMANDS / f"{demand_id}.yaml").read_text(encoding="utf-8"))
         known = {i["key"] for i in demand["indicators"]} | {o["id"] for o in demand.get("operations", [])} | {"year"}
         symbols[demand_id] = [f for f in demand["output"]["fields"]
                               if f not in known and f not in IDENTIFIERS + NUMBERS + UNITS + RAW_TEXT]
-    assert symbols == {V13: ["month"], MIRROR: ["reporter", "partner", "valuation"]}
-    assert packages["outbox_unchanged"]
+        table = pq.read_table(packages[demand_id][1]["path"] / "data.parquet")
+        assert table.column_names == demand["output"]["fields"]
+    assert symbols == {V13: [], MIRROR: []}
+    assert not packages["outbox_unchanged"]
     for demand_id in (V13, MIRROR):
-        assert not (m3["root"] / "eltiro" / "runs" / f'{runs[demand_id][0]["run_id"]}.package-audit.json').exists()
+        audit = json.loads((m3["root"] / "eltiro" / "runs" / f'{runs[demand_id][0]["run_id"]}.package-audit.json').read_bytes())
+        assert audit["status"] == "allowed"
 
 
 def test_wto_attribution_and_odbl_notice_have_no_place_in_the_output_package(m3):
@@ -679,7 +683,7 @@ def test_wto_attribution_and_odbl_notice_have_no_place_in_the_output_package(m3)
     # Finding (Eltiro output schema, 805/806): ... but nothing in Eltiro carries it into a package. The manifest and the
     # citation entries have no attribution, notice or license-text field (models forbid extra fields), and the gate keeps
     # only the level per source (`license_summary.by_source`). No WTO package can be shown here anyway (#003 has no
-    # confirmed series and cannot be packaged, see above). Fix: add a notice carrier to OutputManifest / package step and
+    # confirmed series, so its package is empty). Fix: add a notice carrier to OutputManifest / package step and
     # fill it from the registry's attribution; owner: Eltiro package.
     fields = set(OutputManifest.model_fields)
     assert fields == {"demand_id", "demand_version", "generation", "generation_token", "run_at", "models",
@@ -719,8 +723,9 @@ def test_gap_reports_scores_and_evidence(m3, runs, decisions, packages):
         keep = ("true_positives", "false_positives", "false_negatives", "precision", "recall", "evaluated", "failures")
         return {tier: {k: getattr(getattr(report, tier), k) for k in keep} for tier in ("overall", "deterministic")}
 
-    # Two readings, both only reported: the matcher's candidates before any decision (all pending, so every candidate is a
-    # prediction), and the person's decisions (rejected candidates are not predictions any more).
+    # Two readings, both only reported: the matcher's candidates before any decision (all pending, so each indicator's
+    # first candidate is the prediction), and the person's decisions (confirmed candidates are the predictions; an
+    # indicator without one falls back to its first candidate that is not rejected).
     scores = {"candidates": {}, "after_decisions": {}}
     for name in PILOTS:
         scores["candidates"][name] = metrics(score_matches([golds[name]], m3["results"][name].records, thresholds))

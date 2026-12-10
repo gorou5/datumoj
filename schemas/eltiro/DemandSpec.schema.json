@@ -27,6 +27,43 @@
       "title": "Alignment",
       "type": "object"
     },
+    "ChainMember": {
+      "additionalProperties": false,
+      "properties": {
+        "source_id": {
+          "maxLength": 128,
+          "pattern": "^[a-z]{2,4}(?:-[a-z0-9]+)+$",
+          "title": "Source Id",
+          "type": "string"
+        },
+        "table_key": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Table Key",
+          "type": "string"
+        },
+        "indicator_code": {
+          "anyOf": [
+            {
+              "maxLength": 256,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Indicator Code"
+        }
+      },
+      "required": [
+        "source_id",
+        "table_key"
+      ],
+      "title": "ChainMember",
+      "type": "object"
+    },
     "DemandPeriod": {
       "additionalProperties": false,
       "properties": {
@@ -553,6 +590,33 @@
         },
         "examples": {
           "$ref": "#/$defs/Examples"
+        },
+        "revision_chains": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/ChainMember"
+            },
+            "maxItems": 256,
+            "minItems": 2,
+            "type": "array"
+          },
+          "maxItems": 256,
+          "title": "Revision Chains",
+          "type": "array"
+        },
+        "dimensions": {
+          "additionalProperties": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxProperties": 256,
+          "propertyNames": {
+            "maxLength": 256,
+            "minLength": 1
+          },
+          "title": "Dimensions",
+          "type": "object"
         }
       },
       "required": [

@@ -16,6 +16,7 @@ from pathlib import Path
 
 from pydantic import TypeAdapter
 
+from datumoj.eltiro.areas import BY_SCHEME
 from datumoj.eltiro.concept_notes import list_concept_notes
 from datumoj.eltiro.contracts import BATCH_QUERY_TIMEOUT_S, ProfileStore
 from datumoj.eltiro.match_store import MatchResult, SQLiteMatchStore, series_key
@@ -42,7 +43,9 @@ MAX_K = 50
 # 1: implicit (keyword overlap without generic words or units); 2: generic-word list, unit ranking (WISTERIA-814);
 # 3: keyword-only deterministic hits are ranked by confidence (then preferred source, then series identity) before any
 # evidence is read and only the first MAX_K per indicator become records; the cut count goes into the reason (WISTERIA-907).
-MATCH_ALGORITHM = 3
+# 4: series whose dimensions conflict with the indicator's declared ones, and the consumer's match-excluded sources, are no
+# longer candidates (CHRYSANTHEMUM-402).
+MATCH_ALGORITHM = 4
 # Confidence added/removed when the demand unit and the profile unit are listed in units.py and agree/differ.
 UNIT_BONUS = 0.05
 # Codes are whole ASCII tokens containing digits or structured separators.
@@ -97,22 +100,34 @@ def _profile_text(profile: SeriesProfile) -> str:
                      for _, text in sorted(values.items()))
 
 
+def _profile_country(profile):
+    """The profile's only country (ISO alpha-3) from source metadata, else None."""
+    areas = profile.areas
+    if len(areas) != 1 or "areas" in profile.model_generated_fields:
+        return None
+    return areas[0] if areas[0] in BY_SCHEME["ISO3166-1-alpha3"] else None
+
+
 def _profile_unit(profile):
     """The profile's unit as a comparable code (units.py table; an unlisted unit stays its own text)."""
-    return canonical_unit(profile.series.source_id, profile.unit, scale_confirmed=profile.scale.multiplier is not None)
+    return canonical_unit(profile.series.source_id, profile.unit, scale_confirmed=profile.scale.multiplier is not None,
+                          country=_profile_country(profile))
 
 
 _UNIT_CODES = frozenset(c.casefold() for c in UNIT_CODES.values())
 
 
 def _listed_unit(profile):
-    """True only when canonical_unit found the profile's unit in the table (it returns an unlisted unit unchanged)."""
+    """True only when canonical_unit knows the profile's unit: listed in the table, or its country's national currency."""
     source, unit = profile.series.source_id, profile.unit
     if (source, unit) in UNIT_CODES:
         return True
+    confirmed = profile.scale.multiplier is not None
+    without_country = canonical_unit(source, unit, scale_confirmed=confirmed)
+    if _profile_unit(profile) != without_country:  # read as XDC because of the country
+        return True
     # With a confirmed scale canonical_unit drops the OECD "x10^n" suffix first; then the remaining text must be listed.
-    return (profile.scale.multiplier is not None and canonical_unit(source, unit, scale_confirmed=True) != unit
-            and (source, unit.partition(" ×10^")[0]) in UNIT_CODES)
+    return confirmed and without_country != unit and (source, unit.partition(" ×10^")[0]) in UNIT_CODES
 
 
 def _unit_adjustment(indicator, profile):
@@ -131,6 +146,12 @@ def _unit_adjustment(indicator, profile):
     return -UNIT_BONUS, f"unit different -{UNIT_BONUS}"
 
 
+def _conflicts(indicator, profile):
+    """True only when the series has a declared dimension with another value; a missing dimension is no conflict."""
+    dimensions = profile.series.fixed_dimensions
+    return any(key in dimensions and dimensions[key] != value for key, value in indicator.dimensions.items())
+
+
 def _confidence(base, preferred, unit_delta):
     """Final confidence of a candidate from its base score; the cut ranks by this same number."""
     return round(max(0.0, min(1.0, base + (0.02 if preferred else 0.0) + unit_delta)), 6)
@@ -139,7 +160,11 @@ def _confidence(base, preferred, unit_delta):
 def _compatibility(indicator, profile, official):
     unit = "unknown"
     if indicator.unit is not None and profile.unit is not None:
-        unit = "same" if indicator.unit.strip().casefold() == _profile_unit(profile).strip().casefold() else "different"
+        # A demand that names the currency itself ("JPY") still agrees with a series read as XDC.
+        as_written = canonical_unit(profile.series.source_id, profile.unit,
+                                    scale_confirmed=profile.scale.multiplier is not None)
+        codes = {c.strip().casefold() for c in (_profile_unit(profile), as_written)}
+        unit = "same" if indicator.unit.strip().casefold() in codes else "different"
     return Compatibility(unit=unit, methodology="same" if official else "unknown",
                          survey="same" if official else "unknown")
 
@@ -313,7 +338,8 @@ def match_demand(
         if profile.generation != generation or key in seen:
             raise ValueError("invalid profile generation or duplicate identity")
         seen.add(key)
-        if profile.series.source_id in consumer.allowed_sources:
+        if (profile.series.source_id in consumer.allowed_sources
+                and profile.series.source_id not in consumer.match_excluded_sources):
             candidates.append(profile)
     candidates.sort(key=lambda p: series_key(p.series))
     history = {}
@@ -330,11 +356,15 @@ def match_demand(
     records, missing, evidence_cache = [], {}, {}
     indicator_codes = [_codes(q) for q in queries]
     indicator_words = [_keywords(q) for q in queries]
+    # Declared dimensions filter before any scoring, so a conflicting series takes no place in the recall or the cut.
+    eligible = [[n for n, p in enumerate(candidates) if not _conflicts(i, p)] for i in demand.indicators]
     vector_scores = [{} for _ in demand.indicators]
     if vectors is not None:
-        for index in range(len(demand.indicators)):
-            vector_scores[index] = _recall_scores(candidates, vectors[:len(candidates)],
-                                                  vectors[len(candidates) + index], k)
+        for index, allowed in enumerate(eligible):
+            recalled = _recall_scores([candidates[n] for n in allowed], [vectors[n] for n in allowed],
+                                      vectors[len(candidates) + index], k)
+            vector_scores[index] = {allowed[n]: score for n, score in recalled.items()}
+    eligible = [set(allowed) for allowed in eligible]
     # Pass 1 reads no evidence: per indicator the profiles that could become a record, with what decides their rank.
     # Each profile's keywords are cut once here (not once per indicator).
     hits = [[] for _ in demand.indicators]
@@ -343,6 +373,8 @@ def match_demand(
         profile_words = _keywords(texts[n])
         profile_codes = {c.code for c in profile.concept_ids}
         for index, indicator in enumerate(demand.indicators):
+            if n not in eligible[index]:
+                continue
             codes = indicator_codes[index]
             indicator_code = bool(profile.series.indicator_code and profile.series.indicator_code in codes)
             concept = bool(profile_codes & codes)

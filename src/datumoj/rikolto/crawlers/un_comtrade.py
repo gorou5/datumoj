@@ -1,4 +1,8 @@
-"""UN Comtrade: ask getDA first, fetch a reporter-partner-year only when its release record moved.
+"""UN Comtrade: ask getDA first, fetch a reporter-partner pair only when a release record of any year moved.
+
+getDA is asked per reporter and year. The data request always lists every year of the scope, because one snapshot
+becomes the whole table ``total_<reporter>_<partner>`` and writing a table replaces it. It is sent after all of the
+reporter's years were checked; if one check failed, nothing is fetched for that reporter in this run.
 
 Manual source: nothing here runs on a schedule. The key never appears in a URL or in this module: the runner
 sends it in the source's ``key_header`` at request time. This plugin only checks that the environment variable
@@ -59,14 +63,18 @@ def _release_url(ctx: CrawlContext, reporter: int, year: int) -> str:
     return f"{ctx.spec.base_url.rstrip('/')}/public/v1/getDA/C/A/HS?{query}"
 
 
-def _data_url(ctx: CrawlContext, reporter: int, partner: int, year: int, flows: list[str]) -> str:
-    params = {"reporterCode": reporter, "partnerCode": partner, "period": year, "flowCode": ",".join(flows),
-              **_TOTAL_ROW}
+def _data_url(ctx: CrawlContext, reporter: int, partner: int, years: list[int], flows: list[str]) -> str:
+    params = {"reporterCode": reporter, "partnerCode": partner, "period": ",".join(map(str, years)),
+              "flowCode": ",".join(flows), **_TOTAL_ROW}
     return f"{ctx.spec.base_url.rstrip('/')}/data/v1/get/C/A/HS?{urlencode(params, safe=',')}"
 
 
 class UnComtradeCrawler(Crawler):
     kind = "un_comtrade"
+
+    def __init__(self) -> None:
+        # reporter -> {year: its getDA records, or None when that check failed}, for the current run only.
+        self._checked: dict[int, dict[int, list | None]] = {}
 
     def plan(self, ctx: CrawlContext) -> Iterable[FetchTask]:
         pairs, years, flows = _scope(ctx.spec.scope)
@@ -75,6 +83,7 @@ class UnComtradeCrawler(Crawler):
         for a, b in pairs:
             partners.setdefault(a, []).append(b)
             partners.setdefault(b, []).append(a)
+        self._checked.clear()
         planned = 0
         for reporter, others in partners.items():
             for year in years:
@@ -82,7 +91,8 @@ class UnComtradeCrawler(Crawler):
                     return
                 planned += 1
                 yield FetchTask(url=_release_url(ctx, reporter, year), meta={
-                    "request_type": "release", "reporter": reporter, "year": year, "partners": others, "flows": flows,
+                    "request_type": "release", "reporter": reporter, "year": year, "years": years, "partners": others,
+                    "flows": flows,
                 })
 
     def after_fetch(self, task: FetchTask, result: FetchResult, ctx: CrawlContext) -> Iterable[FetchTask]:
@@ -96,20 +106,25 @@ class UnComtradeCrawler(Crawler):
                 raise ValueError("Comtrade getDA 304 缺少可复用快照")
             data = ctx.raw.get(previous.sha256)
         else:
-            return
+            data = None
         meta = task.meta
-        reporter, year = int(meta["reporter"]), int(meta["year"])
-        releases = read_releases(data, reporter, year)
-        if not releases:  # not released (yet): nothing to fetch, not a failure
+        reporter, year, years = int(meta["reporter"]), int(meta["year"]), list(meta["years"])
+        checked = self._checked.setdefault(reporter, {})
+        checked[year] = None if data is None else read_releases(data, reporter, year)
+        # A failed check would leave that year's rows without a release identity, so wait for the next run.
+        if len(checked) < len(years) or any(found is None for found in checked.values()):
+            return
+        releases = [record for y in years for record in checked[y]]
+        if not releases:  # no year released (yet): nothing to fetch, not a failure
             return
         for partner in meta["partners"]:
-            url = _data_url(ctx, reporter, int(partner), year, list(meta["flows"]))
+            url = _data_url(ctx, reporter, int(partner), years, list(meta["flows"]))
             # Compare with the release records stored with the last *successful* data fetch of this URL, so a
             # failed fetch is retried although getDA itself has not changed since.
             done = ctx.manifest.last_success(url)
             if done is not None and ctx.manifest.snapshot_meta(done.snapshot_id).get("releases") == releases:
                 continue
             yield FetchTask(url=url, meta={
-                "request_type": "data", "reporter": reporter, "partner": int(partner), "year": year,
+                "request_type": "data", "reporter": reporter, "partner": int(partner), "years": years,
                 "releases": releases,
             })

@@ -20,9 +20,13 @@ license:
   verified_at: null
   notes: 利用条件尚未逐项核对；核对前仅内部使用
 # 每项：stat_inf_id、survey、title（文件里的表题须包含它）、layout（只认 wide_area_by_year /
-# census_area_by_measure）、expected_area_level；census_area_by_measure 另写 area_code（文件实际地区以内容核对）。
+# census_area_by_measure / long_maikin）、expected_area_level；census_area_by_measure 另写 area_code（文件实际地区以内容核对）。
+# long_maikin 另写 series_kind（種別列的原值）、measure、filters、release_id、released_at；文件里没有表题，title 只作目录标题。
+# released_at 是 e-Stat 文件详情页的公开日（2026-12-06 核对），各月数值的原始公布日未知。
+# 文件再订正时公开时间会变，要同时改 release_id 和 released_at，按新发布入库。
 scope:
   raw_retention_days: 2
+  area_code_scheme: JP-estat-area
   tables:
     - stat_inf_id: "000013168605"
       survey: 人口推計
@@ -41,4 +45,24 @@ scope:
       layout: census_area_by_measure
       expected_area_level: prefecture
       area_code: "27000"
+    - stat_inf_id: "000032189776"
+      survey: 毎月勤労統計調査
+      title: 毎月勤労統計調査 全国調査 実数累積データ（現行・再集計後）
+      layout: long_maikin
+      expected_area_level: national
+      series_kind: 実数
+      measure: 現金給与総額
+      filters: {産業分類: TL, 規模: T, 就業形態: "0"}
+      release_id: maikin-genkou@2026-11-25
+      released_at: "2026-11-25"
+    - stat_inf_id: "000031981250"
+      survey: 毎月勤労統計調査
+      title: 毎月勤労統計調査 全国調査 実数累積データ（従来の公表値・再集計前）
+      layout: long_maikin
+      expected_area_level: national
+      series_kind: 従来の公表値（実数）
+      measure: 現金給与総額
+      filters: {産業分類: TL, 規模: T, 就業形態: "0"}
+      release_id: maikin-juurai@2021-06-17
+      released_at: "2021-06-17"
 retention_note: raw 最多 48 小时，NAS 存档确认后可提前删除（最新快照受保护）；观测值历史随代次保留。
