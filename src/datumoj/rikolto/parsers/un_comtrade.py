@@ -23,7 +23,13 @@ from datumoj.rikolto.core.contracts import ParseError, Parser, ParseResult
 from datumoj.rikolto.core.models import Dataset, Observation, Snapshot, TimeGranularity, format_locator
 
 FLOWS = {"X": "Exports", "M": "Imports"}
+SURVEY = "UN Comtrade C/A/HS"
 _RELEASE_KEYS = ("period", "classificationCode", "datasetCode", "datasetChecksum", "lastReleased")
+
+
+def retired_table_pattern(table_key: str) -> re.Pattern[str]:
+    """The per-year table keys that the merged ``total_<reporter>_<partner>`` table supersedes."""
+    return re.compile(re.escape(table_key) + r"_[0-9]{4}")
 
 
 def _load(data: bytes) -> list[dict]:
@@ -166,7 +172,7 @@ class UnComtradeParser(Parser):
             dataset_key = f"{snapshot.source_id}:{table}"
             obs = Observation(
                 obs_id=obs_id, source_id=snapshot.source_id, dataset_key=dataset_key, table_key=table,
-                survey="UN Comtrade C/A/HS", indicator=FLOWS[flow], indicator_code=flow, area_code=str(reporter),
+                survey=SURVEY,indicator=FLOWS[flow], indicator_code=flow, area_code=str(reporter),
                 unit="USD", dims=dims, time_label=str(year), time_start=date(year, 1, 1), time_end=date(year, 12, 31),
                 granularity=TimeGranularity.year, value=value,
                 note=None if value is not None else "primaryValue=null",

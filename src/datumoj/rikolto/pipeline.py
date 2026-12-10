@@ -56,6 +56,8 @@ from datumoj.rikolto.core.models import (
 )
 from datumoj.rikolto.index.projections import is_projection, project, projection_fingerprint, protects_current
 from datumoj.rikolto.index.vector import LanceVectorIndex
+from datumoj.rikolto.parsers.un_comtrade import SURVEY as COMTRADE_SURVEY
+from datumoj.rikolto.parsers.un_comtrade import retired_table_pattern
 
 _BATCH = 500
 VECTOR_FAILURE_LIMIT = 3
@@ -597,6 +599,8 @@ def _dispatch(deps: PipelineDeps, result: ParseResult, snap: Snapshot) -> dict[s
         tables[(o.source_id, o.table_key)].append(o)
     for (src, table), obs in tables.items():
         _write_observation_table(deps, src, table, obs, snap)
+        if obs[0].survey == COMTRADE_SURVEY:
+            _retire_yearly_tables(deps, src, table)
     # Add synthetic documents to the same staged/published recovery path.
     documents = {doc.doc_key: doc for doc in result.documents}
     for projected_doc, projected_chunks in project(result.datasets, result.observations):
@@ -639,6 +643,19 @@ def _dispatch(deps: PipelineDeps, result: ParseResult, snap: Snapshot) -> dict[s
             except Exception as exc:  # noqa: BLE001 -- 可选文档变化检测失败不能撤销发布。
                 _LOG.warning("文档变化检测失败：%s（%s）", doc.doc_key, safe_reason(exc))
     return events
+
+
+def _retire_yearly_tables(deps: PipelineDeps, source_id: str, table_key: str) -> None:
+    """Retire the per-year Comtrade tables behind a merged one, with their catalog entry and keyword document."""
+    # Store-specific maintenance, outside the contracts: stores without it have no old tables to clean up.
+    retire = getattr(deps.observations, "retire_tables", None)
+    if retire is None:
+        return
+    for dataset_keys in retire(source_id, table_key, retired_table_pattern(table_key)).values():
+        for key in dataset_keys:
+            for store, name in ((deps.catalog, "delete_dataset"), (deps.chunks, "unpublish"), (deps.keyword, "delete")):
+                if (remove := getattr(store, name, None)) is not None:
+                    remove(key)
 
 
 def _write_observation_table(

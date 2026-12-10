@@ -105,6 +105,7 @@ _HISTORY_ONLY = b"datumoj.history_only"
 _SEGMENTS = b"datumoj.history_segments"
 _SEGMENT_TABLE = b"datumoj.history_table"
 _MIGRATION = b"datumoj.history_migration"
+_RETIRED = b"datumoj.retired"
 _PUBLICATION_SOURCE = "zz-observation-history"
 
 
@@ -263,6 +264,56 @@ class DuckDBObservationStore:
         self._append(path, incoming, pa.Table.from_pylist(incoming, schema=_HISTORY_SCHEMA), metadata)
         self._invalidate_describe()
         return True
+
+    def retire_tables(self, source_id: str, replacement_key: str, pattern: re.Pattern[str]) -> dict[str, list[str]]:
+        """Empty the current rows of this source's tables matching ``pattern``, superseded by ``replacement_key``.
+
+        History segments stay, so release queries on an old key still work. The emptied file's footer records the
+        old key and why. Nothing happens unless the replacement has rows; a table written by a newer snapshot than
+        the replacement is kept. Returns ``{old table_key: its dataset_keys}`` for every table retired for this
+        replacement, earlier runs included.
+        """
+        if self._readonly:
+            raise PermissionError("只读视图禁止写入")
+        with self._describe_lock:
+            replacement = self.path_for(source_id, replacement_key)
+            if not replacement.exists() or not pq.read_metadata(replacement).num_rows:
+                return {}
+            if self._needs_install:
+                _install_published_segments(self.root)
+                self._needs_install = False
+            if self._needs_migration:
+                self._migrate_history()
+            order = self.table_order(source_id, replacement_key)
+            retired = {}
+            for path in sorted(replacement.parent.glob("*.parquet")):
+                metadata = pq.read_schema(path).metadata or {}
+                if path == replacement or _HISTORY_ONLY in metadata:
+                    continue
+                rows = pq.read_table(path, columns=["table_key", "dataset_key"])
+                if not rows.num_rows:
+                    record = json.loads(metadata.get(_RETIRED, b"{}"))
+                    if record.get("superseded_by") == replacement_key:
+                        retired[record["table_key"]] = record["dataset_keys"]
+                    continue
+                key = rows["table_key"][0].as_py()
+                if not pattern.fullmatch(key):
+                    continue
+                old_order = self.table_order(source_id, key)
+                if old_order is not None and order is not None and order < old_order:
+                    continue
+                mark = order or old_order
+                datasets = sorted(set(rows["dataset_key"].to_pylist()))
+                record = {"table_key": key, "dataset_keys": datasets, "superseded_by": replacement_key,
+                          "reason": "按年份分的表已并入同一报告方-伙伴的合并表",
+                          "order": None if mark is None else mark.model_dump(mode="json")}
+                footer = {_RETIRED: json.dumps(record, ensure_ascii=False).encode()}
+                if mark is not None:
+                    footer[_ORDER_KEY] = mark.model_dump_json().encode()
+                self._append(path, [], pa.Table.from_pylist([], schema=_HISTORY_SCHEMA), footer)
+                self._invalidate_describe()
+                retired[key] = datasets
+            return retired
 
     def _append(self, path, incoming, current, metadata):
         old_metadata = pq.read_schema(path).metadata or {} if path.exists() else {}
