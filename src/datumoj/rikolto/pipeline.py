@@ -433,6 +433,10 @@ def _recover_staged(
             cls = select_parser(parsers, spec.kind, snap.content_type)
             fingerprint = _parse_fingerprint(snap, meta, spec, budgets[snap.source_id], cls)
             record = None if cls is None else deps.manifest.get_parse(snap.sha256, cls.name, cls.version, fingerprint)
+            if record is None and cls is not None and deps.raw.exists(snap.sha256):
+                # 解析器或上下文已变，旧记录查不到：交给正常循环按当前版本重解析；没有 raw 时照旧报错。
+                pending.remove(snapshot_id)
+                continue
             if record is None or record.doc_keys is None:
                 raise ValueError(f"缺少恢复用解析记录：{snapshot_id}")
             recovered = {}
