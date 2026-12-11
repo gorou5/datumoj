@@ -34,6 +34,7 @@ import argparse
 import json
 import re
 import sys
+from bisect import bisect_right
 from collections import defaultdict
 from pathlib import Path
 
@@ -91,23 +92,31 @@ def _entry(file: str, line: int, ident: str | None, old: dict, new: dict, remove
             "status": "rewritten" if removed else "unchanged", "unmatched": reason}
 
 
+def _entry_lines(text: str) -> list[int]:
+    """The first line (from 1) of every item of the document's ``entries``, in order."""
+    root = yaml.compose(text, Loader=yaml.SafeLoader)
+    items = {key.value: value for key, value in root.value}["entries"].value
+    return [item.start_mark.line + 1 for item in items]
+
+
 def _gold(file: str, lines: list[str]) -> tuple[list[str], list[dict]]:
-    out, entries, ident = [], [], None
-    # The indicator key sits on its own line, before or after ``series:``, so it is read from the parsed document.
-    document = yaml.safe_load("\n".join(lines)) or {}
-    indicators = {row.get("id"): row.get("indicator_key") for row in document.get("entries") or []}
+    out, entries = [], []
+    # ``id`` and ``indicator_key`` may sit anywhere in their entry and be written any way YAML allows, so both come from
+    # the parsed entry whose lines hold this ``series:``.
+    text = "\n".join(lines)
+    rows = (yaml.safe_load(text) or {}).get("entries") or []
+    starts = _entry_lines(text) if rows else []
     for number, line in enumerate(lines, 1):
-        if (m := _ID.match(line)):
-            ident = m["id"]
         if (m := _SERIES.match(line)):
+            row = rows[bisect_right(starts, number) - 1]
             old = json.loads(m["body"])
             dims, removed = _strip(old.get("fixed_dimensions", {}), old["source_id"])
             new = {**old, "fixed_dimensions": dims}
             if removed:
                 line = m["head"] + json.dumps(new, ensure_ascii=False) + m["tail"]
             reason = _reason(old["source_id"], old.get("table_key"), dims, False)
-            entry = _entry(file, number, ident, old, new, removed, reason)
-            entries.append({**entry, "indicator_key": indicators.get(ident)})
+            entry = _entry(file, number, row.get("id"), old, new, removed, reason)
+            entries.append({**entry, "indicator_key": row.get("indicator_key")})
         out.append(line)
     return out, entries
 
