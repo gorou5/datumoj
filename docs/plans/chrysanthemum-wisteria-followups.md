@@ -72,6 +72,7 @@
 | 105 | A | 身份迁移脚本：`year` 只在等于观测时间时删；绑定迁移后相同要记为碰撞并保留原记录；gold 碰撞检测把指标算进去（同上） | — | other_family |
 | 106 | A | 104 的年度投影改为在合并投影发布并索引之后才撤下，撤下中途失败下次能补完（检查点后续 PR #239 的 CodeRabbit 评论，2026-12-11 核实属实） | — | other_family |
 | 107 | A | 身份迁移脚本：gold 条目的 id、`indicator_key`、`series` 按同一条目取，支持不加引号和单引号 id（同上） | — | other_family |
+| 108 | A | 解析器升版后，停在 staged 的旧版本快照能恢复或按新版本重解析，不再永久卡住（PR #239 的 CodeRabbit 评论，2026-12-11 核实属实；Comtrade 升版 2941715 触发，对任何解析器升版都成立） | — | other_family |
 | 201 | B | 打包支持 reporter、partner、flow、valuation、month | 102 | other_family |
 | 202 | B | 署名与许可通知文件，从注册表生成 | — | other_family |
 | 203 | B | 闸门收集全部违规后一次报出 | — | other_family |
