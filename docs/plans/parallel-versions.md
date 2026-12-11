@@ -17,7 +17,7 @@
 | **AOI（葵）** | 国际来源二：BIS、WHO GHO、UNICEF、FAOSTAT、联合国人口司，补上 0.4 缺口表里引用最多的来源 | `docs/plans/aoi-intl-sources-2.md` | 待认领 | 草案 |
 | **BELLFLOWER（桔梗）** | 注册层发布为数据集：把来源注册表和资源目录连同出处、许可发成公开数据集 | `docs/plans/bellflower-registry-dataset.md` | 待认领 | 草案 |
 | **OAK（柏）** | NAS 下游：NAS 每天从 R2 增量拉取并校验，成为只读副本 | `docs/plans/oak-nas-downstream.md` | 待认领 | 草案 |
-| **CHRYSANTHEMUM（菊）** | 0.4 遗留收尾：堵住 Eltiro 摘要带出 no_outflow 数值的口子，补齐试点需求卡住的输出、单位、运算和数据缺口 | `docs/plans/chrysanthemum-wisteria-followups.md` | aaronjin2023 | 草案 |
+| **CHRYSANTHEMUM（菊）** | 0.4 遗留收尾：堵住 Eltiro 摘要带出 no_outflow 数值的口子，补齐试点需求卡住的输出、单位、运算和数据缺口 | `docs/plans/chrysanthemum-wisteria-followups.md` | aaronjin2023 | **已发布为 0.6**（2026-12-11，`v0.6.0-chrysanthemum`） |
 
 剩余候选代号：无。新增版本时从没用过的家纹里挑（`docs/PLAN.md` 第 8.1 节）。
 
