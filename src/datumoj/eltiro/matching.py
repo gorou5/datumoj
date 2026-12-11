@@ -45,7 +45,8 @@ MAX_K = 50
 # evidence is read and only the first MAX_K per indicator become records; the cut count goes into the reason (WISTERIA-907).
 # 4: series whose dimensions conflict with the indicator's declared ones, and the consumer's match-excluded sources, are no
 # longer candidates (CHRYSANTHEMUM-402).
-MATCH_ALGORITHM = 4
+# 5: unit ranking agrees on the unit as written or as the country's national currency (CHRYSANTHEMUM-404).
+MATCH_ALGORITHM = 5
 # Confidence added/removed when the demand unit and the profile unit are listed in units.py and agree/differ.
 UNIT_BONUS = 0.05
 # Codes are whole ASCII tokens containing digits or structured separators.
@@ -130,6 +131,16 @@ def _listed_unit(profile):
     return confirmed and without_country != unit and (source, unit.partition(" ×10^")[0]) in UNIT_CODES
 
 
+def _unit_codes(profile):
+    """The casefolded codes a demand unit may agree with: read by the country (XDC) and as written.
+
+    A demand that names the currency itself ("JPY", "USD") still agrees with a series read as XDC.
+    """
+    as_written = canonical_unit(profile.series.source_id, profile.unit,
+                                scale_confirmed=profile.scale.multiplier is not None)
+    return {c.strip().casefold() for c in (_profile_unit(profile), as_written)}
+
+
 def _unit_adjustment(indicator, profile):
     """(+/- confidence, reason) from the explicit unit table only; an unlisted unit is never inferred from its wording.
 
@@ -141,7 +152,7 @@ def _unit_adjustment(indicator, profile):
     wanted = indicator.unit.strip().casefold()
     if wanted not in _UNIT_CODES or not _listed_unit(profile):
         return 0.0, None
-    if _profile_unit(profile).casefold() == wanted:
+    if wanted in _unit_codes(profile):
         return UNIT_BONUS, f"unit same +{UNIT_BONUS}"
     return -UNIT_BONUS, f"unit different -{UNIT_BONUS}"
 
@@ -152,6 +163,27 @@ def _conflicts(indicator, profile):
     return any(key in dimensions and dimensions[key] != value for key, value in indicator.dimensions.items())
 
 
+def _candidates(profiles, consumer):
+    """The profiles this consumer may be matched with, in series identity order (shared with incremental re-matching)."""
+    return sorted((p for p in profiles if p.series.source_id in consumer.allowed_sources
+                   and p.series.source_id not in consumer.match_excluded_sources),
+                  key=lambda p: series_key(p.series))
+
+
+def _eligible(indicators, candidates):
+    """Per indicator, the indices of the candidates its declared dimensions allow."""
+    return [[n for n, p in enumerate(candidates) if not _conflicts(i, p)] for i in indicators]
+
+
+def _recall(candidates, vectors, queries, eligible, k):
+    """Per indicator, {candidate index: score} of the top k among its eligible candidates."""
+    result = []
+    for allowed, query in zip(eligible, queries, strict=True):
+        recalled = _recall_scores([candidates[n] for n in allowed], [vectors[n] for n in allowed], query, k)
+        result.append({allowed[n]: score for n, score in recalled.items()})
+    return result
+
+
 def _confidence(base, preferred, unit_delta):
     """Final confidence of a candidate from its base score; the cut ranks by this same number."""
     return round(max(0.0, min(1.0, base + (0.02 if preferred else 0.0) + unit_delta)), 6)
@@ -160,11 +192,7 @@ def _confidence(base, preferred, unit_delta):
 def _compatibility(indicator, profile, official):
     unit = "unknown"
     if indicator.unit is not None and profile.unit is not None:
-        # A demand that names the currency itself ("JPY") still agrees with a series read as XDC.
-        as_written = canonical_unit(profile.series.source_id, profile.unit,
-                                    scale_confirmed=profile.scale.multiplier is not None)
-        codes = {c.strip().casefold() for c in (_profile_unit(profile), as_written)}
-        unit = "same" if indicator.unit.strip().casefold() in codes else "different"
+        unit = "same" if indicator.unit.strip().casefold() in _unit_codes(profile) else "different"
     return Compatibility(unit=unit, methodology="same" if official else "unknown",
                          survey="same" if official else "unknown")
 
@@ -330,7 +358,7 @@ def match_demand(
                         consumer=consumer, router=router, cache=cache, licenses=licenses, policy=policy,
                         generation_token=generation_token, providers=providers or {})
         return cached
-    candidates = []
+    listed = []
     seen = set()
     for raw in profiles.list(generation):
         profile = SeriesProfile.model_validate(raw.model_dump())
@@ -338,10 +366,8 @@ def match_demand(
         if profile.generation != generation or key in seen:
             raise ValueError("invalid profile generation or duplicate identity")
         seen.add(key)
-        if (profile.series.source_id in consumer.allowed_sources
-                and profile.series.source_id not in consumer.match_excluded_sources):
-            candidates.append(profile)
-    candidates.sort(key=lambda p: series_key(p.series))
+        listed.append(profile)
+    candidates = _candidates(listed, consumer)
     history = {}
     # Deliberately do not carry decisions across demand versions: concepts may change.
     for record in sorted(store.for_demand(demand.id, demand.version), key=lambda r: r.generation):
@@ -357,13 +383,9 @@ def match_demand(
     indicator_codes = [_codes(q) for q in queries]
     indicator_words = [_keywords(q) for q in queries]
     # Declared dimensions filter before any scoring, so a conflicting series takes no place in the recall or the cut.
-    eligible = [[n for n, p in enumerate(candidates) if not _conflicts(i, p)] for i in demand.indicators]
-    vector_scores = [{} for _ in demand.indicators]
-    if vectors is not None:
-        for index, allowed in enumerate(eligible):
-            recalled = _recall_scores([candidates[n] for n in allowed], [vectors[n] for n in allowed],
-                                      vectors[len(candidates) + index], k)
-            vector_scores[index] = {allowed[n]: score for n, score in recalled.items()}
+    eligible = _eligible(demand.indicators, candidates)
+    vector_scores = ([{} for _ in demand.indicators] if vectors is None
+                     else _recall(candidates, vectors, vectors[len(candidates):], eligible, k))
     eligible = [set(allowed) for allowed in eligible]
     # Pass 1 reads no evidence: per indicator the profiles that could become a record, with what decides their rank.
     # Each profile's keywords are cut once here (not once per indicator).

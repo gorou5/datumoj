@@ -197,6 +197,11 @@ class SqliteChunkStore:
                 db.executemany("INSERT OR IGNORE INTO retention_pending(kind, key) VALUES(?,?)", pending)
         return sorted(ids)
 
+    def unpublish(self, doc_key: str) -> None:
+        """Take ``doc_key`` out of the current view; its stored versions stay readable by snapshot."""
+        with self._tx() as db:
+            db.execute("DELETE FROM current_versions WHERE doc_key=?", (doc_key,))
+
     def _has_pending_table(self) -> bool:
         return self._db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='retention_pending'"
                                 ).fetchone() is not None

@@ -13,12 +13,14 @@ from datumoj.eltiro.alerts import SQLiteAlertStore, generate_alerts
 from datumoj.eltiro.contracts import DemandRegistry, ProfileStore
 from datumoj.eltiro.match_store import MatchResult, SQLiteMatchStore, series_key
 from datumoj.eltiro.matching import (
+    _candidates,
     _codes,
+    _eligible,
     _EvidenceReader,
     _keywords,
     _matching_config,
     _profile_text,
-    _recall_scores,
+    _recall,
     _vectors,
     match_demand,
 )
@@ -87,18 +89,15 @@ class _ReverseIndex:
         return found
 
 
-def _vector_affected(demand, old, new, allowed, generation, store, embedder, k):
+def _vector_affected(demand, consumer, old, new, generation, store, embedder, k):
     queries = ["\n".join([i.concept, *i.examples.positive]) for i in demand.indicators]
     recalls = []
     for profiles in (old, new):
-        candidates = [p for key, p in sorted(profiles.items()) if p.series.source_id in allowed]
+        candidates = _candidates(profiles.values(), consumer)
         vectors = _vectors(store.path.parent.parent, generation, embedder,
                            [_profile_text(p) for p in candidates] + queries)
-        recalls.append([
-            {series_key(candidates[n].series): score for n, score in
-             _recall_scores(candidates, vectors[:len(candidates)], query, k).items()}
-            for query in vectors[len(candidates):]
-        ])
+        scores = _recall(candidates, vectors, vectors[len(candidates):], _eligible(demand.indicators, candidates), k)
+        recalls.append([{series_key(candidates[n].series): score for n, score in found.items()} for found in scores])
     # Full matching keeps top k even at zero cosine. Comparing exact recall sets
     # also catches a deleted top-k candidate promoting an unchanged replacement.
     return recalls[0] != recalls[1]
@@ -199,8 +198,7 @@ def refresh(
                 and (key not in old or key not in new or _profile_text(old[key]) != _profile_text(new[key]))
                 for key in added | deleted | modified)
             if not selected and vector_model is not None and vector_changes:
-                selected = _vector_affected(demand, old, new, consumer.allowed_sources,
-                                            new_generation, store, embedder, k)
+                selected = _vector_affected(demand, consumer, old, new, new_generation, store, embedder, k)
             if not selected:
                 allowed = {key: p for key, p in new.items() if p.series.source_id in consumer.allowed_sources}
                 selected = not _carry_safe(demand, previous, history, allowed, reader, deterministic)

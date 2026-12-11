@@ -546,11 +546,12 @@ def test_us_dollar_series_ranks_first_for_gdp_usd(pilot):
     gdp = pilot["results"]["three-gdp-reconciliation"]
     usd = sorted((r for r in gdp.records if r.indicator_key == "gdp_usd"), key=lambda r: -r.confidence)
     assert usd[0].series.indicator_code == "NGDPD"
-    # The five best records are exactly the five US dollar series (IMF NGDPD x2 for JPN/USA, WDI CD, OECD USD_EXC x2).
+    # The six best records are exactly the six US dollar series (IMF NGDPD x2 for JPN/USA, WDI CD, OECD USD_EXC x2 and
+    # the USA's OECD local-currency series, which is in dollars: 404).
     assert sorted((r.series.source_id, r.series.indicator_code, r.series.fixed_dimensions.get("UNIT_MEASURE"))
-                  for r in usd[:5]) == [
+                  for r in usd[:6]) == [
         (IMF, "NGDPD", None), (IMF, "NGDPD", None), ("intl-oecd", "B1GQ", "USD_EXC"), ("intl-oecd", "B1GQ", "USD_EXC"),
-        ("intl-wdi", "NY.GDP.MKTP.CD", None)]
+        ("intl-oecd", "B1GQ", "XDC"), ("intl-wdi", "NY.GDP.MKTP.CD", None)]
 
     def best(source, code, unit=None):
         return max(r.confidence for r in usd if r.series.source_id == source and r.series.indicator_code == code
@@ -558,12 +559,19 @@ def test_us_dollar_series_ranks_first_for_gdp_usd(pilot):
 
     assert best("intl-wdi", "NY.GDP.MKTP.CD") > best("intl-wdi", "NY.GDP.MKTP.CN")
     assert best(IMF, "NGDPD") > best(IMF, "NGDP")
-    assert best("intl-oecd", "B1GQ", "USD_EXC") > best("intl-oecd", "B1GQ", "XDC")
+    oecd = {(r.series.fixed_dimensions["REF_AREA"], r.series.fixed_dimensions["UNIT_MEASURE"]): r.confidence
+            for r in usd if r.series.source_id == "intl-oecd"}
+    assert oecd["JPN", "USD_EXC"] > oecd["JPN", "XDC"]  # yen below dollars
+    assert oecd["USA", "USD_EXC"] == oecd["USA", "XDC"]  # both are dollars (404)
     by_code = {r.series.indicator_code: r for r in usd if r.series.source_id == "intl-wdi"}
     assert "unit same +0.05" in by_code["NY.GDP.MKTP.CD"].reason
     assert "unit different -0.05" in by_code["NY.GDP.MKTP.CN"].reason
-    # OECD XDC series carry their own country's currency code, which is XDC (301): a different unit from USD.
-    assert all("unit different -0.05" in r.reason for r in usd if r.series.fixed_dimensions.get("UNIT_MEASURE") == "XDC")
+    # OECD XDC series carry their own country's currency code (XDC, 301): Japan's yen is a different unit from USD,
+    # the USA's dollars are the unit the demand names (404).
+    local = {r.series.fixed_dimensions["REF_AREA"]: r.reason
+             for r in usd if r.series.fixed_dimensions.get("UNIT_MEASURE") == "XDC"}
+    assert "unit different -0.05" in local["JPN"]
+    assert "unit same +0.05" in local["USA"]
 
 
 def test_matching_findings_for_the_greek_indicators_are_visible(pilot):
