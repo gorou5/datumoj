@@ -116,7 +116,7 @@ def _releases(meta: Mapping[str, JsonValue]) -> dict[tuple[int, str], dict[str, 
 
 class UnComtradeParser(Parser):
     name = "un_comtrade"
-    version = "1"
+    version = "2"
     source_kind = "un_comtrade"
     content_type = "*"
 
