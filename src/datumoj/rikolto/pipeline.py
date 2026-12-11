@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import time
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
@@ -250,6 +251,8 @@ def _parse_pending(deps: PipelineDeps, source_id: str | None) -> ParseSummary:
                         deps, key, snap,
                         vectors_retried=reusable and key in pending_vectors,
                     ))
+                # A failure here leaves the snapshot staged, so _recover_staged finishes the cleanup next run.
+                _retire_yearly_tables(deps, snap.source_id, doc_keys if needs_publish else published_keys)
                 if needs_publish:
                     deps.manifest.record_publish_state(snap.snapshot_id, PublishState.published)
             except Exception as exc:  # noqa: BLE001 -- 坏快照必须隔离，不能影响其他快照。
@@ -465,6 +468,7 @@ def _recover_staged(
                     error = _write_vector_document(deps, key, chunks, snapshot_id, reset=False)
                     if error:
                         summary.vectors_missing[snapshot_id] = error
+            _retire_yearly_tables(deps, snap.source_id, recovered)
             deps.manifest.record_publish_state(snapshot_id, PublishState.published)
             pending.remove(snapshot_id)
         except Exception as exc:  # noqa: BLE001 -- 单快照发布恢复失败不能阻止其他快照恢复。
@@ -599,8 +603,6 @@ def _dispatch(deps: PipelineDeps, result: ParseResult, snap: Snapshot) -> dict[s
         tables[(o.source_id, o.table_key)].append(o)
     for (src, table), obs in tables.items():
         _write_observation_table(deps, src, table, obs, snap)
-        if obs[0].survey == COMTRADE_SURVEY:
-            _retire_yearly_tables(deps, src, table)
     # Add synthetic documents to the same staged/published recovery path.
     documents = {doc.doc_key: doc for doc in result.documents}
     for projected_doc, projected_chunks in project(result.datasets, result.observations):
@@ -645,17 +647,27 @@ def _dispatch(deps: PipelineDeps, result: ParseResult, snap: Snapshot) -> dict[s
     return events
 
 
-def _retire_yearly_tables(deps: PipelineDeps, source_id: str, table_key: str) -> None:
-    """Retire the per-year Comtrade tables behind a merged one, with their catalog entry and keyword document."""
+def _retire_yearly_tables(deps: PipelineDeps, source_id: str, doc_keys: Iterable[str]) -> None:
+    """Retire the per-year Comtrade tables behind each published and indexed merged one among ``doc_keys``.
+
+    Idempotent: ``retire_tables`` reports earlier retirements again, so a rerun finishes a partial cleanup.
+    """
     # Store-specific maintenance, outside the contracts: stores without it have no old tables to clean up.
     retire = getattr(deps.observations, "retire_tables", None)
     if retire is None:
         return
-    for dataset_keys in retire(source_id, table_key, retired_table_pattern(table_key)).values():
-        for key in dataset_keys:
-            for store, name in ((deps.catalog, "delete_dataset"), (deps.chunks, "unpublish"), (deps.keyword, "delete")):
-                if (remove := getattr(store, name, None)) is not None:
-                    remove(key)
+    for doc_key in doc_keys:
+        table = doc_key.removeprefix(f"{source_id}:")
+        # Only the current document counts as published, and only Comtrade's merged tables supersede anything.
+        if not re.fullmatch(r"total_[0-9]+_[0-9]+", table) or not any(
+                chunk.title_path[:1] == [COMTRADE_SURVEY] for chunk in deps.chunks.chunks_for(doc_key)):
+            continue
+        for dataset_keys in retire(source_id, table, retired_table_pattern(table)).values():
+            for key in dataset_keys:
+                for store, name in (
+                        (deps.catalog, "delete_dataset"), (deps.chunks, "unpublish"), (deps.keyword, "delete")):
+                    if (remove := getattr(store, name, None)) is not None:
+                        remove(key)
 
 
 def _write_observation_table(

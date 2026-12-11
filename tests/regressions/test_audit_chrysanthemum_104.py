@@ -13,7 +13,7 @@ import pyarrow.parquet as pq
 
 from datumoj.eltiro.profile_store import SQLiteProfileStore
 from datumoj.eltiro.profiles import generate_profiles
-from datumoj.rikolto import pipeline, wiring
+from datumoj.rikolto import wiring
 from datumoj.rikolto.core.contracts import ParseResult
 from datumoj.rikolto.core.http import PoliteHttpFetcher
 from datumoj.rikolto.core.models import GenerationToken
@@ -117,19 +117,27 @@ def test_merged_table_retires_the_yearly_tables_and_keeps_their_history(tmp_path
             assert record["table_key"] == key and record["superseded_by"] == key.removesuffix("_2022")
             assert record["reason"]
 
-        # Through the pipeline: only a Comtrade merged table retires anything.
+        # Through the whole publication flow: only a Comtrade merged table retires anything.
         snap = deps.manifest.snapshots_for(ONE_PAIR.id)[-1]
 
-        def dispatch(key, survey):
+        def publish(number, key, survey):
+            data = f"synthetic {number}".encode()
+            new = snap.model_copy(update={"snapshot_id": f"synthetic-{number}", "sha256": deps.raw.put(data),
+                                          "size": len(data), "fetched_at": snap.fetched_at + timedelta(hours=number),
+                                          "resource_url": f"{snap.resource_url}&synthetic={number}"})
+            deps.manifest.record_snapshot(new)
             row = make_observation(key, 1, source_id=ONE_PAIR.id, dataset_key=f"{ONE_PAIR.id}:{key}", table_key=key,
-                                   survey=survey, snapshot_sha256=snap.sha256, fetched_at=snap.fetched_at)
-            pipeline._dispatch(deps.pipeline_deps, ParseResult(observations=[row]), snap)
+                                   survey=survey, snapshot_sha256=new.sha256, fetched_at=new.fetched_at)
+            with monkeypatch.context() as patch:
+                patch.setattr(UnComtradeParser, "parse", lambda *args: ParseResult(observations=[row]))
+                parsed = deps.parse_pending(deps.pipeline_deps, ONE_PAIR.id)
+            assert parsed.parsed == [new.snapshot_id] and not parsed.failed, parsed
 
-        dispatch("t_2021", "other survey")
-        dispatch("t", "other survey")
-        assert {"t", "t_2021"} <= set(tables_live())
-        dispatch("t", SURVEY)
-        assert "t" in tables_live() and "t_2021" not in tables_live()
+        publish(1, "total_1_2_2021", "other survey")
+        publish(2, "total_1_2", "other survey")
+        assert {"total_1_2", "total_1_2_2021"} <= set(tables_live())
+        publish(3, "total_1_2", SURVEY)
+        assert "total_1_2" in tables_live() and "total_1_2_2021" not in tables_live()
     finally:
         for name in ("manifest", "chunks", "keyword", "catalog", "change_log"):
             getattr(deps, name).close()
