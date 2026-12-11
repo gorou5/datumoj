@@ -1,6 +1,6 @@
 {
   "_说明": "plan/index.html 的“版本路线图”和“里程碑”两节由本文件渲染。由主对话在节点上更新，调度器派出的任务 agent 不改本文件。status 只有对应的 PR 已合并进 main 才能写 done（IVY 期间直接推送 main，pr 为 null）。规则见 CLAUDE.md 与 docs/PLAN.md 第 8.1 节。",
-  "updated": "2026-12-12",
+  "updated": "2026-12-11",
   "versions": [
     {
       "version": "0.1",
@@ -48,12 +48,12 @@
       "plan": "docs/plans/katabami-r2-capacity.md"
     },
     {
-      "version": "CHRYSANTHEMUM",
-      "codename": "菊",
-      "status": "doing",
-      "label": "开发中（feature/chrysanthemum，并行小版本，aaronjin2023 认领）",
-      "summary": "收尾 0.4 遗留：摘要不外流、打包字段与署名、单位与修订链、匹配与评分、WTO/IMF/毎月勤労統計数据、refresh 的 raw 保护。",
-      "tag": null,
+      "version": "0.6",
+      "codename": "CHRYSANTHEMUM（菊）",
+      "status": "done",
+      "label": "已发布",
+      "summary": "并行小版本，收尾 0.4 遗留：Eltiro 摘要不外流、打包字段与署名、闸门一次列出全部违规、单位与跨代码修订链、匹配与评分口径、WTO/毎月勤労統計数据、refresh 所需 raw 保护。真实验收 902 在第 100 代上通过，附已知局限（IMF 当前版 GDP 因 robots.txt 不可读没抓到，#250；交付包未在真实代次验证）。按并行小版本规则发布时取号 0.6，tag 打在 #253 合并后的 main 上。",
+      "tag": "v0.6.0-chrysanthemum",
       "plan": "docs/plans/chrysanthemum-wisteria-followups.md"
     }
   ],
@@ -378,7 +378,7 @@
       "acceptance": "docs/acceptance/katabami.md"
     },
     {
-      "version": "CHRYSANTHEMUM",
+      "version": "0.6",
       "id": "P1",
       "title": "计划合并",
       "status": "done",
@@ -389,18 +389,18 @@
       "acceptance": null
     },
     {
-      "version": "CHRYSANTHEMUM",
+      "version": "0.6",
       "id": "开工",
       "title": "feature/chrysanthemum 开发",
-      "status": "doing",
-      "date": "2026-12-06",
+      "status": "done",
+      "date": "2026-12-11",
       "tag": null,
-      "pr": null,
-      "summary": "2026-12-06 认领开工。原 15 个任务与 901 发现后补的 303、304、403 随检查点 PR #236 进 main；检查点评论另开的 104–107、404、405 和 Comtrade 解析器升版随 #239 进 main，108 随 #252 进 main。H2、H2b 与真实验收 902 已于 2026-12-11 完成（#253），等待发布。",
+      "pr": 252,
+      "summary": "2026-12-06 认领开工，2026-12-11 完成。原 15 个任务与 901 发现后补的 303、304、403 随检查点 PR #236 进 main；检查点评论另开的 104–107、404、405 和 Comtrade 解析器升版随 #239 进 main，108 随 #252 进 main。",
       "acceptance": null
     },
     {
-      "version": "CHRYSANTHEMUM",
+      "version": "0.6",
       "id": "C1",
       "title": "离线检查点 901 进 main",
       "status": "done",
@@ -411,7 +411,7 @@
       "acceptance": "docs/acceptance/chrysanthemum.md"
     },
     {
-      "version": "CHRYSANTHEMUM",
+      "version": "0.6",
       "id": "C1b",
       "title": "检查点评论修复进 main",
       "status": "done",
@@ -422,7 +422,7 @@
       "acceptance": null
     },
     {
-      "version": "CHRYSANTHEMUM",
+      "version": "0.6",
       "id": "C2",
       "title": "真实验收 902：4 个试点需求在第 100 代上有结论",
       "status": "done",
@@ -430,6 +430,17 @@
       "tag": null,
       "pr": 253,
       "summary": "通过，附已知局限。S1 cloud-run 产生第 100 代（打开 WTO）；S2 不带名单核对候选；H2b 名单经 #251 确认合并；S4 带名单运行：4 个需求都按许可整包拒绝并列出来源，没有交包、没有 no_outflow 数值外流。#003 有美国进口一侧和镜像差，#004 现行与従来两张表都进了运行。已知局限：IMF 当前版 GDP 因 robots.txt 不可读没抓到（#250）；交付包和通知文件没在真实代次上验证。",
+      "acceptance": "docs/acceptance/chrysanthemum.md"
+    },
+    {
+      "version": "0.6",
+      "id": "完成",
+      "title": "CHRYSANTHEMUM 发布为 0.6",
+      "status": "done",
+      "date": "2026-12-11",
+      "tag": "v0.6.0-chrysanthemum",
+      "pr": 253,
+      "summary": "验收记录随 #253 进 main，在其合并提交上打 tag；版本表经 #255 改为 0.6。项目负责人决定带已知局限发布。cloud-run 定时仍关闭。",
       "acceptance": "docs/acceptance/chrysanthemum.md"
     }
   ]
