@@ -1,0 +1,38 @@
+# CHRYSANTHEMUM H2b 的人工确认名单：4 个试点需求写在一份里，依据 R2 第 100 代的候选清单（S2：eltiro-run 运行 48747731015，2026-12-11）。
+# 命中的候选确认，同一需求其余候选拒绝。每条都已对照第 100 代的候选核过：#002、V07 每条命中 1 个候选，#003 每条命中 3 个；#004 的维度不在摘要白名单里，按离线集成测试的写法。
+# 没有列的：
+# - #002 IMF WEO 的 NGDPD/NGDP：第 100 代没有（api.imf.org/robots.txt 返回 502，抓取按全部禁止，issue #250）。
+# - #003 WTO merchandise_values_annual：只有对世界合计（partner 000），需求不允许拿它替代双边，缺口照实记。
+# - #004 intl-oecd：候选里没有 OECD 的月度工资序列。
+# - 其余关键词带进来的候选（WTO 贸易值进 GDP 指标、jp-estat-api、jp-egov-data 等）不相干。
+bindings:
+  # #002 three-gdp-reconciliation：同第 97 代名单（wisteria-m3-g97.yaml）。
+  - {demand: three-gdp-reconciliation, indicator: gdp_usd, source_id: intl-wdi, indicator_code: NY.GDP.MKTP.CD, dimensions: {}}
+  # OECD 表 1 支出法 GDP，当年价、未变换；gdp_usd 按汇率折美元，gdp_lcu 为本币（XDC）；五国各一条。
+  - {demand: three-gdp-reconciliation, indicator: gdp_usd, source_id: intl-oecd, indicator_code: B1GQ, dimensions: {TABLE_IDENTIFIER: T0102, UNIT_MEASURE: USD_EXC, PRICE_BASE: V, TRANSFORMATION: N, REF_AREA: DEU}}
+  - {demand: three-gdp-reconciliation, indicator: gdp_usd, source_id: intl-oecd, indicator_code: B1GQ, dimensions: {TABLE_IDENTIFIER: T0102, UNIT_MEASURE: USD_EXC, PRICE_BASE: V, TRANSFORMATION: N, REF_AREA: FRA}}
+  - {demand: three-gdp-reconciliation, indicator: gdp_usd, source_id: intl-oecd, indicator_code: B1GQ, dimensions: {TABLE_IDENTIFIER: T0102, UNIT_MEASURE: USD_EXC, PRICE_BASE: V, TRANSFORMATION: N, REF_AREA: GBR}}
+  - {demand: three-gdp-reconciliation, indicator: gdp_usd, source_id: intl-oecd, indicator_code: B1GQ, dimensions: {TABLE_IDENTIFIER: T0102, UNIT_MEASURE: USD_EXC, PRICE_BASE: V, TRANSFORMATION: N, REF_AREA: JPN}}
+  - {demand: three-gdp-reconciliation, indicator: gdp_usd, source_id: intl-oecd, indicator_code: B1GQ, dimensions: {TABLE_IDENTIFIER: T0102, UNIT_MEASURE: USD_EXC, PRICE_BASE: V, TRANSFORMATION: N, REF_AREA: USA}}
+  - {demand: three-gdp-reconciliation, indicator: gdp_lcu, source_id: intl-wdi, indicator_code: NY.GDP.MKTP.CN, dimensions: {}}
+  - {demand: three-gdp-reconciliation, indicator: gdp_lcu, source_id: intl-oecd, indicator_code: B1GQ, dimensions: {TABLE_IDENTIFIER: T0102, UNIT_MEASURE: XDC, PRICE_BASE: V, TRANSFORMATION: N, REF_AREA: DEU}}
+  - {demand: three-gdp-reconciliation, indicator: gdp_lcu, source_id: intl-oecd, indicator_code: B1GQ, dimensions: {TABLE_IDENTIFIER: T0102, UNIT_MEASURE: XDC, PRICE_BASE: V, TRANSFORMATION: N, REF_AREA: FRA}}
+  - {demand: three-gdp-reconciliation, indicator: gdp_lcu, source_id: intl-oecd, indicator_code: B1GQ, dimensions: {TABLE_IDENTIFIER: T0102, UNIT_MEASURE: XDC, PRICE_BASE: V, TRANSFORMATION: N, REF_AREA: GBR}}
+  - {demand: three-gdp-reconciliation, indicator: gdp_lcu, source_id: intl-oecd, indicator_code: B1GQ, dimensions: {TABLE_IDENTIFIER: T0102, UNIT_MEASURE: XDC, PRICE_BASE: V, TRANSFORMATION: N, REF_AREA: JPN}}
+  - {demand: three-gdp-reconciliation, indicator: gdp_lcu, source_id: intl-oecd, indicator_code: B1GQ, dimensions: {TABLE_IDENTIFIER: T0102, UNIT_MEASURE: XDC, PRICE_BASE: V, TRANSFORMATION: N, REF_AREA: USA}}
+  # Eurostat nama_10_gdp：德、法 GDP，当年价百万欧元（本币）。
+  - {demand: three-gdp-reconciliation, indicator: gdp_lcu, source_id: eu-eurostat, indicator_code: B1GQ, dimensions: {unit: CP_MEUR, geo: DE}}
+  - {demand: three-gdp-reconciliation, indicator: gdp_lcu, source_id: eu-eurostat, indicator_code: B1GQ, dimensions: {unit: CP_MEUR, geo: FR}}
+  # V07 greece-deficit-revision-chain：同第 97 代名单。IMF WEO 希腊净借贷占 GDP（现行代码与 2009 年存档旧代码）；Eurostat gov_10dd_edpt1 希腊一般政府 B9、GD。
+  - {demand: greece-deficit-revision-chain, indicator: deficit_pct_gdp, source_id: intl-imf-weo, indicator_code: GGXCNL_NGDP, dimensions: {COUNTRY: GRC}}
+  - {demand: greece-deficit-revision-chain, indicator: deficit_pct_gdp, source_id: intl-imf-weo, indicator_code: GGB_NGDP, dimensions: {COUNTRY: GRC}}
+  - {demand: greece-deficit-revision-chain, indicator: deficit_pct_gdp, source_id: eu-eurostat, indicator_code: B9, dimensions: {unit: PC_GDP, geo: EL, sector: S13}}
+  - {demand: greece-deficit-revision-chain, indicator: debt_eur, source_id: eu-eurostat, indicator_code: GD, dimensions: {unit: MIO_EUR, geo: EL, sector: S13}}
+  - {demand: greece-deficit-revision-chain, indicator: deficit_eur, source_id: eu-eurostat, indicator_code: B9, dimensions: {unit: MIO_EUR, geo: EL, sector: S13}}
+  # #003 trade-mirror：UN Comtrade 合并表（103 之后表名不带年份），日本报告的对美出口、美国报告的自日进口，全部商品。
+  # 不限分类版本：每条命中 H4、H5、H6 三个 HS 版本各一条序列，分开保留（需求要求保留商品分类及版本）。
+  - {demand: trade-mirror, indicator: exports_usd, source_id: intl-comtrade, indicator_code: X, dimensions: {reporter: "392", partner: "842", cmd: TOTAL}}
+  - {demand: trade-mirror, indicator: imports_usd, source_id: intl-comtrade, indicator_code: M, dimensions: {reporter: "842", partner: "392", cmd: TOTAL}}
+  # #004 japan-monthly-earnings-revisions：毎月勤労統計 現金給与総額，調査産業計（TL）、規模 5 人以上（T）、就業形態計（0）；
+  # 没有指标代码，写 null（403）。命中现行（000032189776）与従来（000031981250）两张表。
+  - {demand: japan-monthly-earnings-revisions, indicator: cash_earnings_jpy, source_id: jp-estat-files, indicator_code: null, dimensions: {産業分類: TL, 規模: T, 就業形態: "0"}}
