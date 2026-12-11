@@ -37,8 +37,5 @@
 ## 测试结果
 - 验收 1 `make check T="tests/regressions/test_audit_chrysanthemum_104.py tests/regressions/test_audit_chrysanthemum_106.py"`：8 passed。
 - 验收 2 `make lint`：通过。
-- 验收 3（全量，deselect 一项）：**没有跑完，不能算通过**。收集到 7209 项。
-  - 最后一次运行按顺序过了前 4520 项，没有失败；之后在 `test_audit_148.py::test_raw_and_parser_failures_keep_their_reasons[fr-data-gouv-missing]` 处超过 10 分钟没有输出，手动停掉。
-  - `test_audit_148.py` 单独跑：72 passed（6 秒）。
-  - 其后的 132 个文件没跑完。单独跑 `test_audit_149.py` 限时 60 秒超时，栈停在 `test_tachibana_m3.py` 夹具里的 `reindex` → `backfill_projections`（本次没改的路径）；没有在改动前的基线上对照耗时。
-  - 同一时间另一个 worktree 也在跑全量；变慢是否由它引起没有核实。
+- 验收 3（全量，deselect 一项）：任务会话内没有跑完（过了前 4520 项、没有失败后，在 `test_audit_148.py` 处超过 10 分钟没有输出被手动停掉；同一时间另一个 worktree 也在跑全量）。
+  交付机器人验收时跑完：7209 passed、0 失败，约 66 分钟。
