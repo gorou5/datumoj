@@ -11,7 +11,7 @@
 2. 本文件 `AGENTS.md` — 你的行为边界；
 3. 与任务相关的模块目录、`docs/` 下对应规范、`schemas/` 下对应 Schema；
 4. `git status` / `git log --oneline -5` — 理解仓库当前状态。
-5. `CLAUDE.md` — 若任务经调度器（orchestrator）下发或涉及内部工作流，另行遵守其中约定。
+5. `CLAUDE.md` — 若任务由交付机器人派发或涉及内部工作流，另行遵守其中约定。
 
 ## 1. 开始任务前
 
