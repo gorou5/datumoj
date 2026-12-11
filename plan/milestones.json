@@ -52,7 +52,7 @@
       "codename": "CHRYSANTHEMUM（菊）",
       "status": "done",
       "label": "已发布",
-      "summary": "并行小版本，收尾 0.4 遗留：Eltiro 摘要不外流、打包字段与署名、闸门一次列出全部违规、单位与跨代码修订链、匹配与评分口径、WTO/毎月勤労統計数据、refresh 所需 raw 保护。真实验收 902 在第 100 代上通过，附已知局限（IMF 当前版 GDP 因 robots.txt 不可读没抓到，#250；交付包未在真实代次验证）。按并行小版本规则发布时取号 0.6，tag 打在 #253 合并后的 main 上。",
+      "summary": "并行小版本，收尾 0.4 遗留：Eltiro 摘要不外流、打包字段与署名、闸门一次列出全部违规、单位与跨代码修订链、匹配与评分口径、WTO/毎月勤労統計数据、refresh 所需 raw 保护。真实验收 902 在第 100 代上通过，附已知局限（IMF 当前版 GDP 没抓到（抓取被判为 blocked_by_robots，运行时原因未核实，#250）；交付包未在真实代次验证）。按并行小版本规则发布时取号 0.6，tag 打在 #253 合并后的 main 上。",
       "tag": "v0.6.0-chrysanthemum",
       "plan": "docs/plans/chrysanthemum-wisteria-followups.md"
     }
@@ -429,7 +429,7 @@
       "date": "2026-12-11",
       "tag": null,
       "pr": 253,
-      "summary": "通过，附已知局限。S1 cloud-run 产生第 100 代（打开 WTO）；S2 不带名单核对候选；H2b 名单经 #251 确认合并；S4 带名单运行：4 个需求都按许可整包拒绝并列出来源，没有交包、没有 no_outflow 数值外流。#003 有美国进口一侧和镜像差，#004 现行与従来两张表都进了运行。已知局限：IMF 当前版 GDP 因 robots.txt 不可读没抓到（#250）；交付包和通知文件没在真实代次上验证。",
+      "summary": "通过，附已知局限。S1 cloud-run 产生第 100 代（打开 WTO）；S2 不带名单核对候选；H2b 名单经 #251 确认合并；S4 带名单运行：4 个需求都按许可整包拒绝并列出来源，没有交包、没有 no_outflow 数值外流。#003 有美国进口一侧和镜像差，#004 现行与従来两张表都进了运行。已知局限：IMF 当前版 GDP 没抓到（抓取被判为 blocked_by_robots，运行时原因未核实，#250）；交付包和通知文件没在真实代次上验证。",
       "acceptance": "docs/acceptance/chrysanthemum.md"
     },
     {
