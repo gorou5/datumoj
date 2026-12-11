@@ -1,6 +1,6 @@
 {
   "_说明": "plan/index.html 的“版本路线图”和“里程碑”两节由本文件渲染。由主对话在节点上更新，调度器派出的任务 agent 不改本文件。status 只有对应的 PR 已合并进 main 才能写 done（IVY 期间直接推送 main，pr 为 null）。规则见 CLAUDE.md 与 docs/PLAN.md 第 8.1 节。",
-  "updated": "2026-12-11",
+  "updated": "2026-12-12",
   "versions": [
     {
       "version": "0.1",
@@ -396,7 +396,7 @@
       "date": "2026-12-06",
       "tag": null,
       "pr": null,
-      "summary": "2026-12-06 认领开工。原 15 个任务与 901 发现后补的 303、304、403 随检查点 PR #236 进 main；#236 的 CodeRabbit 评论另开的 104、105、404、405，与 #239 评论另开的 106、107 和 Comtrade 解析器升版随 #239 进 main。2026-12-11 起做 H2：真实 cloud-run（S1）已触发；#239 合并前评论另开的 108（计划 PR #242）在 feature/chrysanthemum 上跑。之后 H2b 与真实验收 902。",
+      "summary": "2026-12-06 认领开工。原 15 个任务与 901 发现后补的 303、304、403 随检查点 PR #236 进 main；检查点评论另开的 104–107、404、405 和 Comtrade 解析器升版随 #239 进 main，108 随 #252 进 main。H2、H2b 与真实验收 902 已于 2026-12-11 完成（#253），等待发布。",
       "acceptance": null
     },
     {
@@ -420,6 +420,17 @@
       "pr": 239,
       "summary": "#236 评论另开的 104（Comtrade 合表后退役年度表）、105（身份迁移脚本边角情况）、404、405（匹配评分与增量重匹配），#239 评论另开的 106（年度投影先发布后撤下、可重试）、107（迁移脚本 gold id 解析），以及 Comtrade 解析器版本升到 2，随 #239 于 2026-12-11 合并进 main。计划 PR #237、#240。",
       "acceptance": null
+    },
+    {
+      "version": "CHRYSANTHEMUM",
+      "id": "C2",
+      "title": "真实验收 902：4 个试点需求在第 100 代上有结论",
+      "status": "done",
+      "date": "2026-12-11",
+      "tag": null,
+      "pr": 253,
+      "summary": "通过，附已知局限。S1 cloud-run 产生第 100 代（打开 WTO）；S2 不带名单核对候选；H2b 名单经 #251 确认合并；S4 带名单运行：4 个需求都按许可整包拒绝并列出来源，没有交包、没有 no_outflow 数值外流。#003 有美国进口一侧和镜像差，#004 现行与従来两张表都进了运行。已知局限：IMF 当前版 GDP 因 robots.txt 不可读没抓到（#250）；交付包和通知文件没在真实代次上验证。",
+      "acceptance": "docs/acceptance/chrysanthemum.md"
     }
   ]
 }
