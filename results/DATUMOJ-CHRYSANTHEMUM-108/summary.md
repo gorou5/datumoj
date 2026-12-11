@@ -33,4 +33,4 @@
 
 - `src/datumoj/rikolto/pipeline.py`
 - `tests/regressions/test_audit_chrysanthemum_108.py`
-- `results/DATUMOJ-CHRYSANTHEMUM-108/summary.md`、`test-log.txt`
+- `results/DATUMOJ-CHRYSANTHEMUM-108/summary.md`（测试日志 `test-log.txt` 被 `.gitignore` 忽略，只留在本机）
