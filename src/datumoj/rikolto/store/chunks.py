@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -201,6 +201,20 @@ class SqliteChunkStore:
         """Take ``doc_key`` out of the current view; its stored versions stay readable by snapshot."""
         with self._tx() as db:
             db.execute("DELETE FROM current_versions WHERE doc_key=?", (doc_key,))
+
+    def retract_current(self, doc_key: str, snapshot_sha256: str, before_commit: Callable[[], None]) -> bool:
+        """``unpublish`` only while the current version is still ``snapshot_sha256``.
+
+        The write transaction keeps any publication of ``doc_key`` out until ``before_commit`` and the
+        delete are done; if ``before_commit`` raises, the pointer stays and a rerun finds it again.
+        """
+        with self._tx() as db:
+            if not db.execute("SELECT 1 FROM current_versions WHERE doc_key=? AND snapshot_sha256=?",
+                              (doc_key, snapshot_sha256)).fetchone():
+                return False
+            before_commit()
+            db.execute("DELETE FROM current_versions WHERE doc_key=?", (doc_key,))
+        return True
 
     def _has_pending_table(self) -> bool:
         return self._db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='retention_pending'"

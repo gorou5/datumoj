@@ -14,6 +14,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
 from datumoj.rikolto.changes import detect
@@ -206,7 +207,7 @@ def _parse_pending(deps: PipelineDeps, source_id: str | None) -> ParseSummary:
                     if (snap.sha256, cls.name, cls.version, fingerprint) in attempted:
                         continue
             is_retry = previous is not None and previous.status is ParseStatus.failed
-            staged = False
+            staged = cleaning = False
             try:
                 reusable = (
                     previous is not None and previous.status is ParseStatus.ok and previous.doc_keys is not None
@@ -224,6 +225,8 @@ def _parse_pending(deps: PipelineDeps, source_id: str | None) -> ParseSummary:
                         continue
                     attempted.add((snap.sha256, cls.name, cls.version, fingerprint))
                     doc_keys, events = _process(deps, cls(), snap, budget)
+                    # 先记 staged：记录写完就中断时，旧的 published 会让下一轮跳过撤下。
+                    deps.manifest.record_publish_state(snap.snapshot_id, PublishState.staged)
                     # 恢复扫描必须能在发布前从解析记录定位全部产物。
                     deps.manifest.record_parse(ParseRecord(
                         sha256=snap.sha256, parser=cls.name, version=cls.version, status=ParseStatus.ok,
@@ -254,10 +257,14 @@ def _parse_pending(deps: PipelineDeps, source_id: str | None) -> ParseSummary:
                 # A failure here leaves the snapshot staged, so _recover_staged finishes the cleanup next run.
                 _retire_yearly_tables(deps, snap.source_id, doc_keys if needs_publish else published_keys)
                 if needs_publish:
+                    # 只在全部新文档发布、索引之后撤旧文档；没撤完就停在 staged。
+                    cleaning = True
+                    _retire_superseded(deps, snap, _superseded_keys(deps, snap, meta, fingerprint, doc_keys))
                     deps.manifest.record_publish_state(snap.snapshot_id, PublishState.published)
             except Exception as exc:  # noqa: BLE001 -- 坏快照必须隔离，不能影响其他快照。
                 reason = safe_reason(exc)
-                current_written = staged and any(
+                # 撤下失败时新产物已经发布完（可能一份都没有），不能记成解析失败。
+                current_written = cleaning or staged and any(
                     (current := deps.chunks.get_document(key)) is not None and current.snapshot_sha256 == snap.sha256
                     for key in doc_keys
                 )
@@ -473,6 +480,10 @@ def _recover_staged(
                     if error:
                         summary.vectors_missing[snapshot_id] = error
             _retire_yearly_tables(deps, snap.source_id, recovered)
+            if _superseded_keys(deps, snap, meta, fingerprint, record.doc_keys):
+                # 新文档可能还没发布完：交给正常循环，发布、索引后再撤。
+                pending.remove(snapshot_id)
+                continue
             deps.manifest.record_publish_state(snapshot_id, PublishState.published)
             pending.remove(snapshot_id)
         except Exception as exc:  # noqa: BLE001 -- 单快照发布恢复失败不能阻止其他快照恢复。
@@ -672,6 +683,32 @@ def _retire_yearly_tables(deps: PipelineDeps, source_id: str, doc_keys: Iterable
                         (deps.catalog, "delete_dataset"), (deps.chunks, "unpublish"), (deps.keyword, "delete")):
                     if (remove := getattr(store, name, None)) is not None:
                         remove(key)
+
+
+def _superseded_keys(
+    deps: PipelineDeps, snap: Snapshot, meta: Mapping, fingerprint: str, doc_keys: Iterable[str],
+) -> list[str]:
+    """Keys an earlier parse of this content produced, the present one does not, and that still serve it."""
+    produced = set(doc_keys)
+    earlier = [(record.context_fingerprint, key) for record in deps.manifest.parse_records(snap.sha256)
+               if record.status is ParseStatus.ok for key in record.doc_keys or [] if key not in produced]
+    if not earlier:
+        return []
+    # Identical bytes seen as another resource: only records of exactly this context are surely ours then.
+    # Otherwise every record is, including ones made under a different parse budget.
+    own = parse_context_fingerprint(snap, meta)
+    shared = any(parse_context_fingerprint(other, deps.manifest.snapshot_meta(other.snapshot_id)) != own
+                 for other in deps.manifest.snapshots_by_sha256(snap.sha256))
+    return sorted({key for context, key in earlier
+                   if (not shared or context == fingerprint)
+                   and (current := deps.chunks.get_document(key)) is not None
+                   and current.snapshot_sha256 == snap.sha256})
+
+
+def _retire_superseded(deps: PipelineDeps, snap: Snapshot, doc_keys: Iterable[str]) -> None:
+    """Take superseded documents out of the current view and the keywords, unless another snapshot took over."""
+    for key in doc_keys:
+        deps.chunks.retract_current(key, snap.sha256, partial(deps.keyword.delete, key))
 
 
 def _write_observation_table(
