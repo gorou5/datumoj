@@ -216,6 +216,38 @@ class SqliteChunkStore:
             db.execute("DELETE FROM current_versions WHERE doc_key=?", (doc_key,))
         return True
 
+    # The note sits on the watermark row and embeds its order, so a later publication voids it.
+    # A column, not a table: db_usage refuses files with tables it does not know.
+    _NOTE = "retracted=json_array(?, ?, order_json)"
+
+    def _has_note_column(self) -> bool:
+        return any(row[1] == "retracted" for row in self._db.execute("PRAGMA table_info(published_orders)"))
+
+    def note_retraction(self, doc_key: str, snapshot_sha256: str, context_fingerprint: str) -> None:
+        with self._tx() as db:
+            # Added by the first retraction, so stores that never retract keep their old layout.
+            if not self._has_note_column():
+                db.execute("ALTER TABLE published_orders ADD COLUMN retracted TEXT")
+            db.execute(f"UPDATE published_orders SET {self._NOTE} WHERE doc_key=?",
+                       (snapshot_sha256, context_fingerprint, doc_key))
+
+    def retracted(self, doc_key: str, snapshot_sha256: str, context_fingerprint: str) -> bool:
+        return self._has_note_column() and self._db.execute(
+            f"SELECT 1 FROM published_orders WHERE doc_key=? AND {self._NOTE}",
+            (doc_key, snapshot_sha256, context_fingerprint)).fetchone() is not None
+
+    def restore_retracted(self, doc_key: str, snapshot_sha256: str, context_fingerprint: str) -> bool:
+        with self._tx() as db:
+            if not self.retracted(doc_key, snapshot_sha256, context_fingerprint):
+                return False
+            return db.execute("INSERT OR IGNORE INTO current_versions(doc_key, snapshot_sha256) VALUES(?,?)",
+                              (doc_key, snapshot_sha256)).rowcount == 1
+
+    def forget_retraction(self, doc_key: str) -> None:
+        with self._tx() as db:
+            if self._has_note_column():
+                db.execute("UPDATE published_orders SET retracted=NULL WHERE doc_key=?", (doc_key,))
+
     def _has_pending_table(self) -> bool:
         return self._db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='retention_pending'"
                                 ).fetchone() is not None

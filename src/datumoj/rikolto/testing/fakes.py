@@ -604,6 +604,7 @@ class FakeChunkStore:
         self._versions: dict[str, dict[str, tuple[Document, list[Chunk]]]] = {}
         self._current: dict[str, str] = {}
         self._orders: dict[str, SnapshotOrder] = {}
+        self._retracted: dict[str, tuple[str, str, SnapshotOrder]] = {}
 
     def put_document(self, document: Document, chunks: Sequence[Chunk], *, publish: bool = True) -> None:
         ids: set[str] = set()
@@ -625,6 +626,23 @@ class FakeChunkStore:
         before_commit()
         del self._current[doc_key]
         return True
+
+    def note_retraction(self, doc_key: str, snapshot_sha256: str, context_fingerprint: str) -> None:
+        if (order := self._orders.get(doc_key)) is not None:
+            self._retracted[doc_key] = (snapshot_sha256, context_fingerprint, order)
+
+    def retracted(self, doc_key: str, snapshot_sha256: str, context_fingerprint: str) -> bool:
+        note = (snapshot_sha256, context_fingerprint, self._orders.get(doc_key))
+        return self._retracted.get(doc_key) == note
+
+    def restore_retracted(self, doc_key: str, snapshot_sha256: str, context_fingerprint: str) -> bool:
+        if doc_key in self._current or not self.retracted(doc_key, snapshot_sha256, context_fingerprint):
+            return False
+        self._current[doc_key] = snapshot_sha256
+        return True
+
+    def forget_retraction(self, doc_key: str) -> None:
+        self._retracted.pop(doc_key, None)
 
     def current_order(self, doc_key: str) -> SnapshotOrder | None:
         return self._orders.get(doc_key)
