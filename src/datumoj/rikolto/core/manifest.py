@@ -273,6 +273,15 @@ class SqliteManifest:
                                                     context_fingerprint=row[5],
                                                     doc_keys=None if row[6] is None else json.loads(row[6]))
 
+    def parse_records(self, sha256: str) -> list[ParseRecord]:
+        rows = self._db.execute(
+            "SELECT sha256, parser, version, status, error, context_fingerprint, doc_keys FROM parsed WHERE sha256=?",
+            (sha256,),
+        ).fetchall()
+        return [ParseRecord(sha256=row[0], parser=row[1], version=row[2], status=row[3], error=row[4],
+                            context_fingerprint=row[5], doc_keys=None if row[6] is None else json.loads(row[6]))
+                for row in rows]
+
     def last_writer(self, doc_key: str, sha256: str) -> str | None:
         row = self._db.execute("SELECT context_fingerprint FROM parse_writers WHERE doc_key=? AND sha256=?",
                                (doc_key, sha256)).fetchone()

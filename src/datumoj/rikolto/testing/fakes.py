@@ -353,6 +353,9 @@ class FakeManifest:
     def get_parse(self, sha256: str, parser: str, version: str, context_fingerprint: str = "") -> ParseRecord | None:
         return self._parse.get((sha256, parser, version, context_fingerprint))
 
+    def parse_records(self, sha256: str) -> list[ParseRecord]:
+        return [record.model_copy(deep=True) for record in self._parse.values() if record.sha256 == sha256]
+
     def last_writer(self, doc_key: str, sha256: str) -> str | None:
         return self._writers.get((doc_key, sha256))
 
@@ -615,6 +618,13 @@ class FakeChunkStore:
         versions[document.snapshot_sha256] = (document, list(chunks))
         if publish:
             self._current[document.doc_key] = document.snapshot_sha256
+
+    def retract_current(self, doc_key: str, snapshot_sha256: str, before_commit: Callable[[], None]) -> bool:
+        if self._current.get(doc_key) != snapshot_sha256:
+            return False
+        before_commit()
+        del self._current[doc_key]
+        return True
 
     def current_order(self, doc_key: str) -> SnapshotOrder | None:
         return self._orders.get(doc_key)
