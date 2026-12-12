@@ -62,7 +62,7 @@
 
 - 验收一（104、106、108、109、110）：45 passed。
 - `make lint`：通过。
-- 全量（deselect `gdp_usd` 一项，`-x --tb=short`）：运行中。
+- 全量（deselect `gdp_usd` 一项，`-x --tb=short`）：7250 passed，1 deselected，用时 1 小时 4 分；代码在运行期间没有改动。
 
 ## 变更文件
 
