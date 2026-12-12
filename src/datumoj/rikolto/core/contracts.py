@@ -21,7 +21,7 @@ import importlib
 import pkgutil
 import re
 import warnings
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from enum import StrEnum
@@ -477,6 +477,10 @@ class Manifest(Protocol):
     def get_parse(self, sha256: str, parser: str, version: str, context_fingerprint: str = "") -> ParseRecord | None:
         ...
 
+    def parse_records(self, sha256: str) -> list[ParseRecord]:
+        """只读：这个内容的全部解析记录（所有解析器、版本和上下文）；顺序未指定。"""
+        ...
+
     def last_writer(self, doc_key: str, sha256: str) -> str | None:
         """最后成功写入该文档版本的上下文指纹，按 record_parse 写入顺序；未知返回 None。
 
@@ -766,6 +770,33 @@ class ChunkStore(Protocol):
         版本不存在抛 NotFoundError；current 和水位在同一事务持久化。
         初始/旧库水位为 None，首次发布即可覆盖。水位按 doc_key 隔离。
         """
+        ...
+
+    def retract_current(self, doc_key: str, snapshot_sha256: str, before_commit: Callable[[], None]) -> bool:
+        """当前版本仍是 snapshot_sha256 时撤下当前指针并返回 True；否则什么都不做、返回 False。
+
+        比较、before_commit（删索引）和撤下在同一个写事务里，期间不能发布别的版本；
+        before_commit 抛异常则指针保持原样。历史版本和已发布水位保留。
+        """
+        ...
+
+    def note_retraction(self, doc_key: str, snapshot_sha256: str, context_fingerprint: str) -> None:
+        """在 retract_current 之前记下：这个版本要被该解析上下文撤下。记在当前发布水位上。
+
+        水位变了记录即失效；没有水位时什么都不记。
+        """
+        ...
+
+    def retracted(self, doc_key: str, snapshot_sha256: str, context_fingerprint: str) -> bool:
+        """只读：这条撤下记录是否仍有效（水位自记录后没变）；不看当前指针。"""
+        ...
+
+    def restore_retracted(self, doc_key: str, snapshot_sha256: str, context_fingerprint: str) -> bool:
+        """撤下记录有效且没有当前版本时，原子地恢复当前指针并返回 True；水位不变。"""
+        ...
+
+    def forget_retraction(self, doc_key: str) -> None:
+        """作废撤下记录：这个文档不再允许恢复。"""
         ...
 
     def current_order(self, doc_key: str) -> SnapshotOrder | None:
