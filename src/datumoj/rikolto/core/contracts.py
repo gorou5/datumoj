@@ -780,6 +780,25 @@ class ChunkStore(Protocol):
         """
         ...
 
+    def note_retraction(self, doc_key: str, snapshot_sha256: str, context_fingerprint: str) -> None:
+        """在 retract_current 之前记下：这个版本要被该解析上下文撤下。记在当前发布水位上。
+
+        水位变了记录即失效；没有水位时什么都不记。
+        """
+        ...
+
+    def retracted(self, doc_key: str, snapshot_sha256: str, context_fingerprint: str) -> bool:
+        """只读：这条撤下记录是否仍有效（水位自记录后没变）；不看当前指针。"""
+        ...
+
+    def restore_retracted(self, doc_key: str, snapshot_sha256: str, context_fingerprint: str) -> bool:
+        """撤下记录有效且没有当前版本时，原子地恢复当前指针并返回 True；水位不变。"""
+        ...
+
+    def forget_retraction(self, doc_key: str) -> None:
+        """作废撤下记录：这个文档不再允许恢复。"""
+        ...
+
     def current_order(self, doc_key: str) -> SnapshotOrder | None:
         """已发布水位；旧写入接口不改变它，调用方须统一使用单调发布入口。"""
         ...
