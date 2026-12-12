@@ -707,6 +707,8 @@ def _superseded_keys(
 
 def _retire_superseded(deps: PipelineDeps, snap: Snapshot, doc_keys: Iterable[str]) -> None:
     """Take superseded documents out of the current view and the keywords, unless another snapshot took over."""
+    # shortcut: 和 unpublish 一样保留发布水位，同一快照以后再产出这个 doc_key 不会自动恢复；
+    # 解析器要把删掉过的文档加回来时，需要补恢复路径。
     for key in doc_keys:
         deps.chunks.retract_current(key, snap.sha256, partial(deps.keyword.delete, key))
 
