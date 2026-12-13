@@ -13,7 +13,8 @@ name: Cloud run
         default: ''
   schedule:
     # 每 3 小时；避开整点。JMA 稳定用量摸清前不加密。
-    - cron: '17 */3 * * *'
+    # 与 '17 */3 * * *' 等价；2026-12-12 改写这一行，让 GitHub 重新登记定时（重新启用后连续三个时间点没有触发）。
+    - cron: '17 0-23/3 * * *'
 
 concurrency:
   group: rikolto-cloud-run
