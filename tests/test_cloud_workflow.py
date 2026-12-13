@@ -28,7 +28,7 @@ def test_triggers_concurrency_permissions_and_timeout(workflow_path):
     workflow = load(workflow_path)
     if workflow_path.stem == "cloud-run":
         assert set(workflow["on"]) == {"workflow_dispatch", "schedule"}
-        assert workflow["on"]["schedule"] == [{"cron": "17 */3 * * *"}]
+        assert workflow["on"]["schedule"] == [{"cron": "17 0-23/3 * * *"}]
     else:
         assert set(workflow["on"]) == {"workflow_dispatch"}
     assert workflow["concurrency"] == {"group": "rikolto-cloud-run", "cancel-in-progress": False}
