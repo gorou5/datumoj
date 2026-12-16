@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="程序化视频五条技术路线横向比较与 OSINT 事件纪录片选型研究：HTML/DOM、React、Scene Graph、数学可视化、视频合成">
+<title>程序化视频技术谱系｜OSINT 事件纪录片技术选型研究 — DATUMOJ 计划</title>
+<style>
+:root{
+ --bg:#faf9f6;--paper:#fff;--ink:#1c1f23;--muted:#5c6470;--line:#e3e1da;
+ --accent:#3d7a44;--green:#eef4ee;--orange:#fdf1e4;--orangeink:#cf7226;
+ --blue:#e9f5f2;--blueink:#1f7a6d;--radius:10px;
+ --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:15.5px/1.72 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+header{background:var(--bg);padding:52px 24px 34px;border-bottom:2px solid #1c1f23}
+header .inner,.layout,footer .inner{max-width:1220px;margin:auto}
+.kicker{font:12px var(--mono);letter-spacing:.16em;color:var(--accent)}
+h1{font-size:clamp(32px,5vw,54px);line-height:1.14;margin:16px 0 16px;letter-spacing:-.02em}
+header .lead2{font-size:18px;color:#3c434c;max-width:880px;margin:0}
+.hero-tags{display:flex;gap:8px;flex-wrap:wrap;margin-top:24px}
+.hero-tags .tag{font-size:12px;color:var(--accent);border:1px solid var(--line);padding:5px 11px;border-radius:999px;background:var(--paper);margin:0}
+.meta{font:12px var(--mono);color:var(--muted);margin-top:26px}
+.layout{display:grid;grid-template-columns:248px minmax(0,1fr);gap:30px;padding:36px 24px 70px;align-items:start}
+aside.toc{position:sticky;top:18px;background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);padding:16px 16px 12px;max-height:calc(100vh - 36px);overflow:auto}
+aside.toc .toc-t{font:700 12px var(--mono);letter-spacing:.12em;color:var(--muted);margin:0 0 10px}
+aside.toc a{display:block;color:#3c434c;font-size:13.5px;padding:5px 8px;border-radius:6px;line-height:1.45}
+aside.toc a.sub{padding-left:22px;font-size:12.5px;color:var(--muted)}
+aside.toc a:hover{background:var(--green);text-decoration:none}
+aside.toc a.active{background:var(--green);color:var(--accent);font-weight:700}
+main{min-width:0}
+section{margin-bottom:52px;scroll-margin-top:18px}
+section:first-child{margin-top:0}
+h2{font-size:27px;line-height:1.3;margin:0 0 16px;border-bottom:1px solid var(--line);padding-bottom:12px}
+h3{font-size:19px;margin:24px 0 8px;line-height:1.35;scroll-margin-top:18px}
+h4{font-size:15.5px;margin:18px 0 6px}
+p{margin:10px 0}
+.lead{font-size:17.5px;color:#3c434c;max-width:940px}
+.muted{color:var(--muted)}
+.small{font-size:13px}
+.card{background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);padding:21px;margin:14px 0}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.route-card{overflow:hidden;padding:0;margin:0}
+.route-head{padding:19px 21px 14px;background:#f2f0ea;border-bottom:1px solid var(--line)}
+.route-body{padding:19px 21px}
+.num{display:inline-grid;place-items:center;width:32px;height:32px;border-radius:9px;background:var(--accent);color:#fff;font-weight:800;margin-right:9px}
+.tag{display:inline-block;border-radius:99px;padding:3px 9px;font-size:11px;font-weight:700;background:var(--blue);color:var(--blueink);margin:2px 5px 2px 0}
+.tag.green{background:var(--green);color:var(--accent)}
+.tag.orange{background:var(--orange);color:var(--orangeink)}
+.tag.purple{background:#f2f0ea;color:var(--muted)}
+.flowfig{background:#fdfcf9;border:1px solid var(--line);border-radius:var(--radius);padding:16px 14px;margin:14px 0}
+ul,ol{padding-left:22px;margin:8px 0}
+li{margin:5px 0}
+table{width:100%;border-collapse:collapse;background:var(--paper);font-size:14px;margin:14px 0;border:1px solid var(--line)}
+th,td{padding:10px 12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line)}
+th{background:#f2f0ea;font-weight:700}
+.diagram{display:flex;align-items:center;justify-content:center;gap:9px;flex-wrap:wrap;padding:18px;background:#fdfcf9;border:1px solid var(--line);border-radius:var(--radius);margin:14px 0}
+.node{background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);padding:11px 14px;text-align:center;min-width:120px;font-weight:700}
+.node small{display:block;color:var(--muted);font-weight:400;font-size:12px}
+.arrow{font-size:20px;color:var(--muted)}
+.video{border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;background:var(--paper)}
+.video img{width:100%;aspect-ratio:16/9;object-fit:cover;display:block;background:#f2f0ea}
+.video .vbody{padding:13px 15px}
+.video a{font-weight:700}
+.video small{display:block;color:var(--muted);margin-top:4px}
+.metric{font-size:29px;font-weight:800;color:var(--accent);letter-spacing:-.02em}
+.callout{border-left:4px solid var(--blueink);background:var(--blue);padding:15px 18px;border-radius:0 var(--radius) var(--radius) 0;margin:16px 0}
+.callout.green{border-color:var(--accent);background:var(--green)}
+.callout.orange{border-color:var(--orangeink);background:var(--orange)}
+.benchmark-img{width:100%;height:auto;border-radius:var(--radius);border:1px solid var(--line)}
+.kpi{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.kpi .card{padding:16px;margin:0}
+.checklist{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.check{background:#fdfcf9;border:1px solid var(--line);border-radius:var(--radius);padding:11px 13px}
+hr{border:0;border-top:1px solid var(--line);margin:22px 0}
+footer{border-top:1px solid var(--line);padding:26px 24px 40px;color:var(--muted);font-size:13.5px}
+footer h3{color:var(--ink);font-size:16px;margin:0 0 8px}
+@media(max-width:920px){
+ .layout{grid-template-columns:1fr;padding:24px 16px 50px}
+ aside.toc{position:sticky;top:0;z-index:5;max-height:none;display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+ aside.toc .toc-t{width:100%;margin-bottom:4px}
+ aside.toc a{display:inline-block;padding:4px 8px}
+ aside.toc a.sub{display:none}
+ header{padding:38px 18px 28px}
+ .grid,.grid3{grid-template-columns:1fr}
+ .kpi{grid-template-columns:repeat(2,1fr)}
+ .checklist{grid-template-columns:1fr}
+ h2{font-size:24px}
+ table{font-size:12.5px}
+ th,td{padding:8px}
+}
+</style>
+</head>
+<body>
+<!-- plannav --><div style="background:#faf9f6;border-bottom:1px solid #e3e1da;padding:10px 20px;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;font-size:14px;line-height:1.5"><a href="../" style="color:#5c6470;text-decoration:none;margin-right:16px">计划总览</a><a href="../orbis/" style="color:#5c6470;text-decoration:none;margin-right:16px">资源目录</a><a href="../cases/" style="color:#5c6470;text-decoration:none;margin-right:16px">融合案例</a><a href="../verify/" style="color:#5c6470;text-decoration:none;margin-right:16px">失真验证</a><a href="../hf-gov/" style="color:#5c6470;text-decoration:none;margin-right:16px">HF 调查</a><span style="float:right"><a href="https://datumoj.com/navi/" style="color:#5c6470;text-decoration:none">导航</a></span></div>
+<header>
+<div class="inner">
+<div class="kicker">TECHNICAL LANDSCAPE · OSINT DOCUMENTARY</div>
+<h1>程序化视频的五条技术路线</h1>
+<p class="lead2">从 HTML、React、场景动画、科学可视化到视频合成：理解每种路线如何创造画面、如何控制时间、适合什么任务，以及如何为 OSINT 事件纪录片建立可持续的制作系统。</p>
+<div class="hero-tags"><span class="tag">Programmatic Video</span><span class="tag">Claude Code + Opus</span><span class="tag">Voice-first workflow</span><span class="tag">OSINT Documentary</span></div>
+<div class="meta">程序化视频技术谱系 · OSINT 事件纪录片技术选型研究 · DATUMOJ 计划子页</div>
+</div>
+</header>
+<div class="layout">
+<aside class="toc" id="toc">
+<p class="toc-t">目录</p>
+<a href="#benchmark">一、givemotion 对比实验</a>
+<a class="sub" href="#review-loop">Review Loop</a>
+<a href="#taxonomy">二、五条技术路线</a>
+<a class="sub" href="#route-1">1 · HTML / DOM 驱动型</a>
+<a class="sub" href="#route-2">2 · React 组件驱动型</a>
+<a class="sub" href="#route-3">3 · Scene Graph / Canvas</a>
+<a class="sub" href="#route-4">4 · 数学与科学可视化型</a>
+<a class="sub" href="#route-5">5 · 视频时间轴与合成型</a>
+<a href="#3d">三、3D 是独立视觉能力</a>
+<a href="#comparison">四、五条路线横向比较</a>
+<a href="#youtube">五、YouTube 参考</a>
+<a href="#architecture">六、纪录片推荐架构</a>
+<a href="#decision">七、最终选型与验证方法</a>
+<a href="#repos">八、GitHub 项目总表</a>
+<a href="#conclusion">结论</a>
+</aside>
+<main>
+<section id="benchmark">
+<h2>一、givemotion 对比实验说明了什么？</h2>
+<p class="lead">这张截图不只是性能对比，它揭示了一个更重要的方向：程序化视频工具正在从“让 Agent 写视频代码”，演进为“让 Agent 能检查、批评并修正自己的视频”。</p>
+<div class="card">
+  <h3>用户提供的实验截图</h3>
+  <p class="muted small">截图中的测试版本：givemotion 0.1.3–0.1.4 development branch、Remotion 4.0.541、HyperFrames 0.9.17 / 0.9.18；Claude Opus 5.5 high；4-core Linux，无 GPU。</p>
+  <img class="benchmark-img" src="benchmark.png" alt="用户提供的 givemotion Remotion HyperFrames 基准测试截图">
+</div>
+<div class="card" style="margin-top:16px">
+<table>
+<thead><tr><th>指标</th><th>givemotion</th><th>Remotion</th><th>HyperFrames</th></tr></thead>
+<tbody>
+<tr><td>最新一轮平均评分</td><td><b>7.61</b></td><td>6.94</td><td>6.75</td></tr>
+<tr><td>最新一轮获胜组数</td><td><b>5/6</b></td><td>1/6</td><td>0/6</td></tr>
+<tr><td>全部 22 组平均评分</td><td><b>7.13</b></td><td>7.09</td><td>6.75</td></tr>
+<tr><td>评委列为第一的次数（132 次）</td><td><b>57</b></td><td>50</td><td>25</td></tr>
+<tr><td>全部测试费用</td><td>$125</td><td><b>$105</b></td><td>$122</td></tr>
+<tr><td>Agent 生成代码行数</td><td><b>12,502</b></td><td>33,257</td><td>26,545</td></tr>
+<tr><td>15 个 Brief 渲染时间</td><td><b>387 秒</b></td><td>1,404 秒</td><td>1,214 秒</td></tr>
+</tbody>
+</table>
+</div>
+<div class="kpi" style="margin-top:16px">
+ <div class="card"><div class="metric">3.63×</div><div class="muted small">givemotion 相比 Remotion 的测试渲染速度</div></div>
+ <div class="card"><div class="metric">3.14×</div><div class="muted small">givemotion 相比 HyperFrames 的测试渲染速度</div></div>
+ <div class="card"><div class="metric">0.04</div><div class="muted small">givemotion 与 Remotion 总平均分差距</div></div>
+ <div class="card"><div class="metric">5/6</div><div class="muted small">givemotion 在最新一轮赢得的组数</div></div>
+</div>
+<div class="callout green" style="margin-top:16px">
+<b>正确解读：</b>givemotion 在该组实验中展现了很强的 Agent 工作流和渲染效率优势；但 22 组平均分 7.13 对 7.09，几乎打平。不能把一次小样本、特定机器和特定 Brief 的结果外推成“所有纪录片都更好”。
+</div>
+<h3 style="margin-top:22px" id="review-loop">真正值得关注的是 Review Loop</h3>
+<div class="diagram">
+ <div class="node">Agent 生成场景<small>HTML / CSS / JS</small></div><span class="arrow">→</span>
+ <div class="node">渲染与快照<small>关键帧 / motion strip</small></div><span class="arrow">→</span>
+ <div class="node">自动检查<small>布局 / 节奏 / 可读性</small></div><span class="arrow">→</span>
+ <div class="node">Critic 修改<small>针对问题修正</small></div><span class="arrow">↺</span>
+</div>
+<ul>
+<li><b>局部重渲染：</b>改动只影响对应片段时，不必整片重做。</li>
+<li><b>可视化审查：</b>把关键时刻拼成联系表，让 Agent 能看到视频节奏和画面问题。</li>
+<li><b>自动检查：</b>检查文字裁切、遮挡、对比度、重叠、节奏等问题。</li>
+<li><b>确定性：</b>相同输入尽量得到相同输出，便于缓存、版本比较和回滚。</li>
+</ul>
+<div class="callout orange" style="margin-top:14px">
+<b>实验边界：</b>该截图没有测试 15 分钟长片的稳定性、中文语音强制对齐、复杂 3D 场景、RTX 5080 GPU 路径、长时间轴内存占用和真实纪录片的素材版权流程。渲染速度也不是整套制作时间。它是重要信号，不是最终裁决。
+</div>
+</section>
+
+<section id="taxonomy">
+<h2>二、程序化视频的五条技术路线</h2>
+<p class="lead">五条路线按“创作者向系统描述什么”分类：网页、React 组件、动画场景、数学对象，或者已有媒体片段。它们不是完全互斥的标准分类，实际项目经常组合使用。</p>
+
+<div class="grid">
+<article class="card route-card" id="route-1">
+ <div class="route-head"><span class="num">1</span><b>HTML / DOM 驱动型</b><br><span class="tag green">Agent 直接创作友好</span><span class="tag">页面即视频场景</span></div>
+ <div class="route-body">
+ <h3>原理</h3>
+ <p>用 HTML 定义对象，CSS 定义样式，JavaScript / GSAP 控制运动；渲染器将动画定位到指定时刻，再通过浏览器捕获画面并编码。</p>
+ <div class="flowfig"><svg viewBox="0 0 340 320" xmlns="http://www.w3.org/2000/svg" role="img" style="width:100%;height:auto;display:block"><defs><marker id="ah" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 Z" fill="#5c6470"/></marker></defs><rect x="20" y="8" width="300" height="40" rx="8" fill="#ffffff" stroke="#b9c6bb" stroke-width="1.4"/><text x="170.0" y="33.0" text-anchor="middle" font-size="13.5" font-weight="600" fill="#1c1f23" font-family="-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">HTML + CSS + SVG</text><line x1="170.0" y1="50" x2="170.0" y2="70" stroke="#5c6470" stroke-width="1.5" marker-end="url(#ah)"/><rect x="20" y="74" width="300" height="40" rx="8" fill="#ffffff" stroke="#b9c6bb" stroke-width="1.4"/><text x="170.0" y="99.0" text-anchor="middle" font-size="13.5" font-weight="600" fill="#1c1f23" font-family="-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">JavaScript / GSAP</text><line x1="170.0" y1="116" x2="170.0" y2="136" stroke="#5c6470" stroke-width="1.5" marker-end="url(#ah)"/><rect x="20" y="140" width="300" height="40" rx="8" fill="#ffffff" stroke="#b9c6bb" stroke-width="1.4"/><text x="170.0" y="165.0" text-anchor="middle" font-size="13.5" font-weight="600" fill="#1c1f23" font-family="-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">虚拟时钟 / 时间定位</text><line x1="170.0" y1="182" x2="170.0" y2="202" stroke="#5c6470" stroke-width="1.5" marker-end="url(#ah)"/><rect x="20" y="206" width="300" height="40" rx="8" fill="#ffffff" stroke="#b9c6bb" stroke-width="1.4"/><text x="170.0" y="231.0" text-anchor="middle" font-size="13.5" font-weight="600" fill="#1c1f23" font-family="-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">Chromium 捕获帧</text><line x1="170.0" y1="248" x2="170.0" y2="268" stroke="#5c6470" stroke-width="1.5" marker-end="url(#ah)"/><rect x="20" y="272" width="300" height="40" rx="8" fill="#eef4ee" stroke="#3d7a44" stroke-width="1.4"/><text x="170.0" y="297.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1c1f23" font-family="-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">FFmpeg → MP4</text></svg></div>
+ <h4>代表项目</h4>
+ <ul>
+ <li><b><a href="https://github.com/givemotion/givemotion">givemotion</a></b>：Agent-native HTML-to-video，强调自检、Review、局部缓存和增量重渲染。</li>
+ <li><b><a href="https://github.com/heygen-com/hyperframes">HyperFrames</a></b>：HTML 视频框架，强调 Blocks、GSAP / Lottie / Three.js 集成和制作生态。</li>
+ <li><b><a href="https://gsap.com/">GSAP</a></b>：动画库，不是完整视频渲染器。</li>
+ </ul>
+ <h4>优势</h4><ul><li>Claude 直接生成 HTML / CSS / SVG，学习成本较低。</li><li>中文排版、地图、关系图、网页截图、新闻卡片表现自然。</li><li>网页生态丰富，适合数据图表与信息图。</li><li>容易把已有网页组件转为动画。</li></ul>
+ <h4>缺点</h4><ul><li>页面布局不等于专业动画设计，容易做成 PPT。</li><li>长时间轴必须设计场景和依赖管理。</li><li>复杂动画需要掌握 GSAP 和可寻址时间控制。</li><li>复杂 3D 仍要依赖 Three.js 或 Blender。</li><li>浏览器渲染有内存和性能边界。</li></ul>
+ <h4>推荐场景</h4><p>新闻时间线、地缘政治地图、人物组织关系、统计图表、动态字幕、网页证据展示、新闻资料卡、数据故事。</p>
+ <div class="callout green"><b>对 OSINT 纪录片：</b>作为主视觉路线最值得优先验证。givemotion 的 Agent Review Loop 很有吸引力；HyperFrames 的功能和组件生态也值得对照。</div>
+ </div>
+</article>
+
+<article class="card route-card" id="route-2">
+ <div class="route-head"><span class="num">2</span><b>React 组件驱动型</b><br><span class="tag">工程化 / 可复用</span><span class="tag purple">数据驱动视频</span></div>
+ <div class="route-body">
+ <h3>原理</h3>
+ <p>视频由 React 组件组成。每一帧通过当前帧号计算，组件根据 Props、数据和时间返回画面。</p>
+ <div class="flowfig"><svg viewBox="0 0 340 320" xmlns="http://www.w3.org/2000/svg" role="img" style="width:100%;height:auto;display:block"><defs><marker id="ah" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 Z" fill="#5c6470"/></marker></defs><rect x="20" y="8" width="300" height="40" rx="8" fill="#ffffff" stroke="#b9c6bb" stroke-width="1.4"/><text x="170.0" y="33.0" text-anchor="middle" font-size="13.5" font-weight="600" fill="#1c1f23" font-family="-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">React + TypeScript</text><line x1="170.0" y1="50" x2="170.0" y2="70" stroke="#5c6470" stroke-width="1.5" marker-end="url(#ah)"/><rect x="20" y="74" width="300" height="40" rx="8" fill="#ffffff" stroke="#b9c6bb" stroke-width="1.4"/><text x="170.0" y="99.0" text-anchor="middle" font-size="13.5" font-weight="600" fill="#1c1f23" font-family="-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">Composition / Sequence</text><line x1="170.0" y1="116" x2="170.0" y2="136" stroke="#5c6470" stroke-width="1.5" marker-end="url(#ah)"/><rect x="20" y="140" width="300" height="40" rx="8" fill="#ffffff" stroke="#b9c6bb" stroke-width="1.4"/><text x="170.0" y="165.0" text-anchor="middle" font-size="13.5" font-weight="600" fill="#1c1f23" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">useCurrentFrame()</text><line x1="170.0" y1="182" x2="170.0" y2="202" stroke="#5c6470" stroke-width="1.5" marker-end="url(#ah)"/><rect x="20" y="206" width="300" height="40" rx="8" fill="#ffffff" stroke="#b9c6bb" stroke-width="1.4"/><text x="170.0" y="231.0" text-anchor="middle" font-size="13.5" font-weight="600" fill="#1c1f23" font-family="-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">组件计算当前画面</text><line x1="170.0" y1="248" x2="170.0" y2="268" stroke="#5c6470" stroke-width="1.5" marker-end="url(#ah)"/><rect x="20" y="272" width="300" height="40" rx="8" fill="#eef4ee" stroke="#3d7a44" stroke-width="1.4"/><text x="170.0" y="297.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1c1f23" font-family="-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">Chromium → FFmpeg → MP4</text></svg></div>
+ <h4>代表项目</h4>
+ <ul>
+ <li><b><a href="https://github.com/remotion-dev/remotion">Remotion</a></b>：React 程序化视频框架，拥有 Studio、Player、Composition、Sequence 等体系。</li>
+ <li><b><a href="https://www.remotion.dev/showcase">Remotion Showcase</a></b>：可查看数据视频、地图、个性化视频等案例。</li>
+ </ul>
+ <h4>优势</h4><ul><li>组件复用和 Props 数据化能力强。</li><li>适合建立大型视觉组件库。</li><li>同一模板可以批量生成不同数据的视频。</li><li>React 生态、调试和工程组织成熟。</li><li>适合团队长期维护。</li></ul>
+ <h4>缺点</h4><ul><li>React、TypeScript、构建和依赖管理增加工程复杂度。</li><li>Agent 需要遵守组件、Props、Composition 等约定。</li><li>复杂场景的状态和帧依赖需要设计。</li><li>自动局部缓存不是其默认核心能力。</li><li>许可有组织规模与使用方式条件。</li></ul>
+ <h4>推荐场景</h4><p>批量新闻视频、体育数据、财报视频、个性化年报、模板化短视频、拥有大量可复用组件的生产平台。</p>
+ <div class="callout"><b>对 OSINT 纪录片：</b>如果未来要把系统发展成多期、多模板、多人维护的生产平台，Remotion 很有吸引力；单部纪录片不一定需要 React 的工程结构。</div>
+ </div>
+</article>
+
+<article class="card route-card" id="route-3">
+ <div class="route-head"><span class="num">3</span><b>Scene Graph / Canvas 场景动画型</b><br><span class="tag green">运动与动画是第一公民</span></div>
+ <div class="route-body">
+ <h3>原理</h3>
+ <p>先建立一个场景图，场景中包含摄像机、文字、形状、路径和连接对象，再用时间、动作和生成器控制对象变化。</p>
+ <div class="flowfig"><svg viewBox="0 0 560 252" xmlns="http://www.w3.org/2000/svg" role="img" style="width:100%;height:auto;display:block"><defs><marker id="ah3" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 Z" fill="#5c6470"/></marker></defs><rect x="205" y="8" width="150" height="40" rx="8" fill="#ffffff" stroke="#b9c6bb" stroke-width="1.4"/><text x="280" y="33" text-anchor="middle" font-size="14" font-weight="700" fill="#1c1f23" font-family="-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">Scene</text><line x1="280" y1="48" x2="280" y2="78" stroke="#5c6470" stroke-width="1.4"/><line x1="56.0" y1="78" x2="56.0" y2="94" stroke="#5c6470" stroke-width="1.4"/><rect x="6.0" y="94" width="100" height="36" rx="8" fill="#ffffff" stroke="#b9c6bb" stroke-width="1.4"/><text x="56.0" y="117" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1c1f23" font-family="-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">Camera</text><line x1="168.0" y1="78" x2="168.0" y2="94" stroke="#5c6470" stroke-width="1.4"/><rect x="118.0" y="94" width="100" height="36" rx="8" fill="#ffffff" stroke="#b9c6bb" stroke-width="1.4"/><text x="168.0" y="117" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1c1f23" font-family="-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">Text</text><line x1="280.0" y1="78" x2="280.0" y2="94" stroke="#5c6470" stroke-width="1.4"/><rect x="230.0" y="94" width="100" height="36" rx="8" fill="#ffffff" stroke="#b9c6bb" stroke-width="1.4"/><text x="280.0" y="117" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1c1f23" font-family="-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">Shapes</text><line x1="392.0" y1="78" x2="392.0" y2="94" stroke="#5c6470" stroke-width="1.4"/><rect x="342.0" y="94" width="100" height="36" rx="8" fill="#ffffff" stroke="#b9c6bb" stroke-width="1.4"/><text x="392.0" y="117" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1c1f23" font-family="-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">Paths</text><line x1="504.0" y1="78" x2="504.0" y2="94" stroke="#5c6470" stroke-width="1.4"/><rect x="454.0" y="94" width="100" height="36" rx="8" fill="#ffffff" stroke="#b9c6bb" stroke-width="1.4"/><text x="504.0" y="117" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1c1f23" font-family="-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">Connections</text><line x1="56.0" y1="78" x2="504.0" y2="78" stroke="#5c6470" stroke-width="1.4"/><line x1="280" y1="130" x2="280" y2="152" stroke="#5c6470" stroke-width="1.5" marker-end="url(#ah3)"/><rect x="130" y="156" width="300" height="40" rx="8" fill="#ffffff" stroke="#b9c6bb" stroke-width="1.4"/><text x="280" y="181" text-anchor="middle" font-size="13.5" font-weight="600" fill="#1c1f23" font-family="-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">Tween / Generator / Timeline</text><line x1="280" y1="196" x2="280" y2="218" stroke="#5c6470" stroke-width="1.5" marker-end="url(#ah3)"/><rect x="180" y="222" width="200" height="26" rx="8" fill="#eef4ee" stroke="#3d7a44" stroke-width="1.4"/><text x="280" y="240" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1c1f23" font-family="-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">逐帧绘制与输出</text></svg></div>
+ <h4>代表项目</h4>
+ <ul>
+ <li><b><a href="https://github.com/motion-canvas/motion-canvas">Motion Canvas</a></b>：TypeScript 场景动画工具，强调矢量动画、实时预览和旁白同步。</li>
+ <li><b><a href="https://github.com/redotvideo/revideo">Revideo</a></b>：将场景动画能力用于程序化视频流水线。</li>
+ </ul>
+ <h4>优势</h4><ul><li>对象运动、变形、镜头跟随和路径动画自然。</li><li>适合连续解释动画，不容易只做成静态幻灯片。</li><li>动画动作和时间关系表达清晰。</li><li>适合旁白驱动的机制解释。</li></ul>
+ <h4>缺点</h4><ul><li>需要学习专门的场景和动画模型。</li><li>网页 DOM / CSS 生态不一定能直接复用。</li><li>大量新闻素材、网页截图和复杂 UI 处理不如 HTML 自然。</li><li>大型场景图需要管理对象层级与依赖。</li></ul>
+ <h4>推荐场景</h4><p>系统结构演变、流程机制、机械运动、组织关系变化、矢量地图路线、旁白同步的解释性动画。</p>
+ <div class="callout"><b>对 OSINT 纪录片：</b>适合作为复杂机制和运动叙事的专项路线，不必取代主引擎。</div>
+ </div>
+</article>
+
+<article class="card route-card" id="route-4">
+ <div class="route-head"><span class="num">4</span><b>数学与科学可视化型</b><br><span class="tag purple">数学对象直接驱动画面</span></div>
+ <div class="route-body">
+ <h3>原理</h3>
+ <p>把函数、公式、向量、几何、物理关系作为创作对象，程序根据数学变换生成画面。</p>
+ <div class="flowfig"><svg viewBox="0 0 340 254" xmlns="http://www.w3.org/2000/svg" role="img" style="width:100%;height:auto;display:block"><defs><marker id="ah" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 Z" fill="#5c6470"/></marker></defs><rect x="20" y="8" width="300" height="40" rx="8" fill="#ffffff" stroke="#b9c6bb" stroke-width="1.4"/><text x="170.0" y="33.0" text-anchor="middle" font-size="13.5" font-weight="600" fill="#1c1f23" font-family="-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">公式 / 函数 / 几何对象</text><line x1="170.0" y1="50" x2="170.0" y2="70" stroke="#5c6470" stroke-width="1.5" marker-end="url(#ah)"/><rect x="20" y="74" width="300" height="40" rx="8" fill="#ffffff" stroke="#b9c6bb" stroke-width="1.4"/><text x="170.0" y="99.0" text-anchor="middle" font-size="13.5" font-weight="600" fill="#1c1f23" font-family="-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">数学与物理变换</text><line x1="170.0" y1="116" x2="170.0" y2="136" stroke="#5c6470" stroke-width="1.5" marker-end="url(#ah)"/><rect x="20" y="140" width="300" height="40" rx="8" fill="#ffffff" stroke="#b9c6bb" stroke-width="1.4"/><text x="170.0" y="165.0" text-anchor="middle" font-size="13.5" font-weight="600" fill="#1c1f23" font-family="-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">对象位置 / 形状 / 关系</text><line x1="170.0" y1="182" x2="170.0" y2="202" stroke="#5c6470" stroke-width="1.5" marker-end="url(#ah)"/><rect x="20" y="206" width="300" height="40" rx="8" fill="#eef4ee" stroke="#3d7a44" stroke-width="1.4"/><text x="170.0" y="231.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1c1f23" font-family="-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">动画渲染 → 视频</text></svg></div>
+ <h4>代表项目</h4>
+ <ul><li><b><a href="https://github.com/ManimCommunity/manim">Manim Community</a></b>：Python 数学与科学动画引擎。</li></ul>
+ <h4>优势</h4><ul><li>数学表达精确。</li><li>几何、函数、向量、空间变换自然。</li><li>适合解释抽象机制和科学原理。</li><li>公式与动画逻辑紧密结合。</li></ul>
+ <h4>缺点</h4><ul><li>新闻素材、人物照片、网页证据不是其强项。</li><li>视觉风格容易偏向数学教学动画。</li><li>复杂摄影感镜头和真实素材整合不自然。</li><li>需要 Python 和数学表达能力。</li></ul>
+ <h4>推荐场景</h4><p>AI 模型原理、密码学、网络协议、物理机制、工程结构、数学和科学解释。</p>
+ <div class="callout"><b>对 OSINT 纪录片：</b>当事件需要解释复杂技术、数学或物理机制时调用；不要用它制作整部新闻纪录片。</div>
+ </div>
+</article>
+
+<article class="card route-card" id="route-5">
+ <div class="route-head"><span class="num">5</span><b>视频时间轴与合成型</b><br><span class="tag orange">负责媒体组织与最终合成</span></div>
+ <div class="route-body">
+ <h3>原理</h3>
+ <p>把已有视频、图片、旁白、音乐、字幕和效果按时间组织起来，完成剪辑、混音、转码和输出。</p>
+ <div class="flowfig"><svg viewBox="0 0 470 232" xmlns="http://www.w3.org/2000/svg" role="img" style="width:100%;height:auto;display:block"><defs><marker id="ah5" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 Z" fill="#5c6470"/></marker></defs><rect x="8" y="8" width="118" height="34" rx="8" fill="#ffffff" stroke="#b9c6bb" stroke-width="1.4"/><text x="67" y="30.0" text-anchor="middle" font-size="13" font-weight="600" fill="#1c1f23" font-family="-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">视频 A</text><path d="M126,25.0 L168,25.0 L168,117.0" fill="none" stroke="#5c6470" stroke-width="1.4"/><rect x="8" y="54" width="118" height="34" rx="8" fill="#ffffff" stroke="#b9c6bb" stroke-width="1.4"/><text x="67" y="76.0" text-anchor="middle" font-size="13" font-weight="600" fill="#1c1f23" font-family="-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">视频 B</text><path d="M126,71.0 L168,71.0 L168,117.0" fill="none" stroke="#5c6470" stroke-width="1.4"/><rect x="8" y="100" width="118" height="34" rx="8" fill="#ffffff" stroke="#b9c6bb" stroke-width="1.4"/><text x="67" y="122.0" text-anchor="middle" font-size="13" font-weight="600" fill="#1c1f23" font-family="-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">字幕</text><path d="M126,117.0 L168,117.0 L168,117.0" fill="none" stroke="#5c6470" stroke-width="1.4"/><rect x="8" y="146" width="118" height="34" rx="8" fill="#ffffff" stroke="#b9c6bb" stroke-width="1.4"/><text x="67" y="168.0" text-anchor="middle" font-size="13" font-weight="600" fill="#1c1f23" font-family="-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">旁白</text><path d="M126,163.0 L168,163.0 L168,117.0" fill="none" stroke="#5c6470" stroke-width="1.4"/><rect x="8" y="192" width="118" height="34" rx="8" fill="#ffffff" stroke="#b9c6bb" stroke-width="1.4"/><text x="67" y="214.0" text-anchor="middle" font-size="13" font-weight="600" fill="#1c1f23" font-family="-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">音乐 / 音效</text><path d="M126,209.0 L168,209.0 L168,117.0" fill="none" stroke="#5c6470" stroke-width="1.4"/><line x1="168" y1="117.0" x2="196" y2="117.0" stroke="#5c6470" stroke-width="1.5" marker-end="url(#ah5)"/><rect x="200" y="97.0" width="96" height="40" rx="8" fill="#ffffff" stroke="#b9c6bb" stroke-width="1.4"/><text x="248" y="122.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1c1f23" font-family="-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">合成</text><line x1="296" y1="117.0" x2="322" y2="117.0" stroke="#5c6470" stroke-width="1.5" marker-end="url(#ah5)"/><rect x="326" y="97.0" width="110" height="40" rx="8" fill="#eef4ee" stroke="#3d7a44" stroke-width="1.4"/><text x="381" y="122.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1c1f23" font-family="-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">MP4</text></svg></div>
+ <h4>代表项目</h4>
+ <ul>
+ <li><b><a href="https://github.com/FFmpeg/FFmpeg">FFmpeg</a></b>：多媒体编码、滤镜、转码、音频混合和封装基础设施。</li>
+ <li><b><a href="https://github.com/Zulko/moviepy">MoviePy</a></b>：Python 视频剪辑与合成库。</li>
+ <li><b><a href="https://github.com/mifi/editly">Editly</a></b>：声明式、JSON 驱动的视频编辑工具。</li>
+ </ul>
+ <h4>优势</h4><ul><li>整合真实视频和音频素材非常直接。</li><li>字幕、音频、转场和格式转换成熟。</li><li>适合批处理和自动化后期。</li><li>FFmpeg 性能和格式支持非常广。</li></ul>
+ <h4>缺点</h4><ul><li>复杂动画不容易维护。</li><li>直接用滤镜表达大量视觉对象会变得难读。</li><li>MoviePy 的逐帧处理可能带来额外性能开销。</li><li>不提供完整的导演和动画设计体系。</li></ul>
+ <h4>推荐场景</h4><p>B-roll 拼接、真人旁白与音乐合成、字幕烧录、视频裁剪、格式转换、最终编码和质检。</p>
+ <div class="callout"><b>对 OSINT 纪录片：</b>必须保留 FFmpeg 作为后期基础设施，但不要把 FFmpeg 滤镜当成主视觉创作系统。</div>
+ </div>
+</article>
+</div>
+</section>
+
+<section id="3d">
+<h2>三、3D 是横跨五条路线的独立视觉能力</h2>
+<p class="lead">不要把 3D 当成第六种程序化视频派系。它可以被 HTML、React、场景动画系统调用，也可以独立预渲染后交给视频合成工具。</p>
+<div class="grid">
+ <div class="card">
+  <h3><a href="https://github.com/mrdoob/three.js">Three.js</a></h3>
+  <p class="muted">实时 3D / WebGL</p>
+  <ul><li>地球、轨道、地图、网络节点。</li><li>飞机、舰船、卫星运动。</li><li>可嵌入 HTML / HyperFrames / givemotion。</li><li>适合实时生成和程序化镜头。</li></ul>
+ </div>
+ <div class="card">
+  <h3><a href="https://github.com/blender/blender">Blender</a></h3>
+  <p class="muted">专业 3D 建模与离线渲染</p>
+  <ul><li>设备、建筑、工厂和内部结构。</li><li>材质、灯光、摄像机、复杂模型。</li><li>Python bpy 可自动化制作。</li><li>适合复杂、写实、可控的预渲染镜头。</li></ul>
+ </div>
+</div>
+<table style="margin-top:16px">
+<tr><th>纪录片内容</th><th>优先考虑</th><th>原因</th></tr>
+<tr><td>卫星、飞机、舰船运动</td><td>Three.js</td><td>实时空间和路径动画</td></tr>
+<tr><td>数据中心内部结构</td><td>Blender</td><td>复杂材质、灯光和剖面</td></tr>
+<tr><td>武器、设备内部机制</td><td>Blender</td><td>建模与拆解动画</td></tr>
+<tr><td>地球、轨道、空间路线</td><td>Three.js</td><td>程序化地理与实时镜头</td></tr>
+<tr><td>网络基础设施关系</td><td>Three.js / SVG</td><td>关系节点与空间布局</td></tr>
+</table>
+</section>
+
+<section id="comparison">
+<h2>四、五条路线横向比较</h2>
+<div class="card">
+<table>
+<thead><tr><th>维度</th><th>HTML / DOM</th><th>React</th><th>Scene Graph</th><th>Manim</th><th>合成型</th></tr></thead>
+<tbody>
+<tr><td>代表项目</td><td>givemotion / HyperFrames</td><td>Remotion</td><td>Motion Canvas / Revideo</td><td>Manim</td><td>FFmpeg / MoviePy / Editly</td></tr>
+<tr><td>主要语言</td><td>HTML / CSS / JS</td><td>TSX / React</td><td>TypeScript</td><td>Python</td><td>CLI / Python / JSON</td></tr>
+<tr><td>主要抽象</td><td>页面与 DOM</td><td>组件与帧</td><td>场景与对象</td><td>数学对象</td><td>媒体片段与轨道</td></tr>
+<tr><td>Agent 创作便利</td><td>高</td><td>高</td><td>中高</td><td>中</td><td>高（合成任务）</td></tr>
+<tr><td>中文排版</td><td>强</td><td>强</td><td>需适配</td><td>需适配</td><td>依赖字体工具</td></tr>
+<tr><td>地图 / 关系图</td><td>强</td><td>强</td><td>强</td><td>一般</td><td>弱</td></tr>
+<tr><td>数学动画</td><td>中</td><td>中</td><td>强</td><td>极强</td><td>弱</td></tr>
+<tr><td>复杂 3D</td><td>需 Three.js</td><td>需 R3F / Three.js</td><td>需额外工具</td><td>有限</td><td>需外部渲染</td></tr>
+<tr><td>真实素材整合</td><td>强</td><td>强</td><td>一般</td><td>弱</td><td>极强</td></tr>
+<tr><td>长视频组织</td><td>需设计</td><td>工程结构较强</td><td>需设计</td><td>分场景</td><td>轨道组织强</td></tr>
+<tr><td>局部增量渲染</td><td>givemotion 内置</td><td>通常需自行设计</td><td>视工作流</td><td>视工作流</td><td>视缓存策略</td></tr>
+</tbody>
+</table>
+<p class="muted small">这是典型工作方式下的相对判断，不代表某路线无法实现其他路线的能力。</p>
+</div>
+</section>
+
+<section id="youtube">
+<h2>五、每条路线值得看的 YouTube 参考</h2>
+<p class="lead">视频参考的目的不是只看成片好不好看，而是观察它的视觉语言、运动设计、对象关系和叙事节奏。对没有稳定官方 Showcase 的新项目，提供作品搜索入口，不将普通教程误标成官方代表作。</p>
+<div class="grid">
+ <div class="video">
+  <img src="yt-IDkycf5vfhI.jpg" alt="HyperFrames tutorial thumbnail">
+  <div class="vbody"><b>HTML / DOM · HyperFrames</b><br><a href="https://www.youtube.com/watch?v=IDkycf5vfhI">HyperFrames Tutorial for Beginners</a><small>理解 HTML 场景如何转成视频。另看 <a href="https://github.com/givemotion/givemotion">givemotion 仓库 Examples</a>。</small></div>
+ </div>
+ <div class="video">
+  <img src="yt-deg8bOoziaE.jpg" alt="Fireship Remotion video thumbnail">
+  <div class="vbody"><b>React · Remotion</b><br><a href="https://www.youtube.com/watch?v=deg8bOoziaE">Fireship — This video was made with code. But how?</a><small>理解 React 组件和程序化视频的关系。<a href="https://www.remotion.dev/showcase">Remotion Showcase</a> 看更多成片。</small></div>
+ </div>
+ <div class="video">
+  <img src="yt-H5GETOP7ivs.jpg" alt="Motion Canvas 官方发布视频缩略图">
+  <div class="vbody"><b>Scene Graph · Motion Canvas</b><br><a href="https://www.youtube.com/results?search_query=Motion+Canvas+animation+showcase">Motion Canvas 动画作品搜索</a><small>重点观察对象运动、摄像机和旁白同步。<a href="https://motioncanvas.io/docs/">官方文档</a>。</small></div>
+ </div>
+ <div class="video">
+  <img src="yt-rbu7Zu5X1zI.jpg" alt="3Blue1Brown Manim demo thumbnail">
+  <div class="vbody"><b>数学科学动画 · Manim</b><br><a href="https://www.youtube.com/watch?v=rbu7Zu5X1zI">3Blue1Brown — How I animate 3Blue1Brown</a><small>展示 Manim 如何把数学对象、公式和运动变成动画。</small></div>
+ </div>
+ <div class="video">
+  <img src="yt-OmlAHK2h3vc.jpg" alt="MoviePy 教程视频缩略图">
+  <div class="vbody"><b>视频合成 · MoviePy / FFmpeg</b><br><a href="https://www.youtube.com/watch?v=OmlAHK2h3vc">MoviePy Python 视频编辑教程</a><small>观察素材剪辑、字幕、音频和片段合成；不是动画引擎展示。</small></div>
+ </div>
+</div>
+</section>
+
+<section id="architecture">
+<h2>六、针对 OSINT 事件纪录片的推荐架构</h2>
+<p class="lead">你的目标不是纯动画，也不是批量短视频工厂，而是证据驱动的中文事件纪录片：约 15 分钟、真人旁白、OSINT 研究成果、真实素材、地图、关系图、时间线、部分 3D，并由 Claude Code + Opus 创作。</p>
+<div class="card">
+ <h3>推荐的分层结构</h3>
+ <div class="diagram" style="flex-direction:column">
+  <div class="node" style="min-width:260px;background:#e9f5f2;border-color:#1f7a6d">Claude Code + Opus<small>导演、脚本、场景编排、审查</small></div>
+  <span class="arrow">↓</span>
+  <div class="node" style="min-width:260px">主创作层：HTML / DOM<small>givemotion 或 HyperFrames</small></div>
+  <span class="arrow">↓</span>
+  <div style="display:flex;gap:12px;flex-wrap:wrap;justify-content:center">
+   <div class="node">科学机制动画<small>Manim / Motion Canvas</small></div>
+   <div class="node">3D 场景<small>Three.js / Blender</small></div>
+   <div class="node">真实素材<small>照片 / 新闻视频 / 文件</small></div>
+  </div>
+  <span class="arrow">↓</span>
+  <div class="node" style="min-width:260px;background:#eef4ee;border-color:#3d7a44">VoiceTimeline<small>旁白、字幕、画面事件、音乐、音效</small></div>
+  <span class="arrow">↓</span>
+  <div class="node" style="min-width:260px">FFmpeg<small>合成、混音、编码、质量检查</small></div>
+ </div>
+</div>
+<h3 style="margin-top:22px">为什么 VoiceTimeline 必须独立于渲染器？</h3>
+<p>不要把时间轴协议绑定在 givemotion、HyperFrames 或 Remotion 的内部数据结构中。VoiceTimeline 应是渲染器无关的中间表示（IR），保存声音与语义事件，渲染器只是消费它。</p>
+<table>
+<tr><th>时间轴内容</th><th>作用</th></tr>
+<tr><td>Voice Master</td><td>完整真人旁白，作为唯一主时间基准</td></tr>
+<tr><td>Word / Phrase Alignment</td><td>词语和短语的时间戳，重要位置人工校正</td></tr>
+<tr><td>Chapters</td><td>章节、段落和叙事节奏</td></tr>
+<tr><td>Visual Events</td><td>地图、时间线、人物图、真实素材、3D 场景的出入场时间</td></tr>
+<tr><td>Audio Events</td><td>音乐、音效、音量曲线、旁白 ducking</td></tr>
+<tr><td>Evidence Anchors</td><td>把重要画面和口播 Claim ID、来源 ID 对应起来</td></tr>
+</table>
+<div class="callout green" style="margin-top:15px">
+<b>关键原则：</b>旁白是时间主轴；事实证据是内容约束；视觉事件是表现层；渲染器可以替换。这样更换主引擎时，不必重新录音或重新研究事件。
+</div>
+<h3 style="margin-top:24px">本地 RTX 5080 工作站的任务分配</h3>
+<table>
+<tr><th>任务</th><th>本地执行</th><th>备注</th></tr>
+<tr><td>Claude Code / Opus</td><td>创作与控制层</td><td>模型推理按 Claude 服务执行；生成场景代码、导演方案和审查意见。</td></tr>
+<tr><td>WhisperX / 语音分析</td><td>RTX 5080 工作站</td><td>CUDA 加速需匹配 Windows / WSL2、PyTorch、CUDA 依赖。</td></tr>
+<tr><td>TTS</td><td>RTX 5080 工作站（可选）</td><td>只作为补录、临时旁白、多语言版本；主声音仍是真人录音。</td></tr>
+<tr><td>HyperFrames / givemotion / Remotion</td><td>本地工作站</td><td>浏览器渲染可利用 GPU 做部分绘制，但不意味着全部计算自动走 GPU。</td></tr>
+<tr><td>Three.js / Blender</td><td>本地工作站</td><td>RTX 5080 用于实时 3D 和离线渲染。</td></tr>
+<tr><td>FFmpeg / NVENC</td><td>本地工作站</td><td>硬件编码减轻 CPU 编码负担；效果取决于编码器、格式和质量设置。</td></tr>
+</table>
+</section>
+
+<section id="decision">
+<h2>七、最终选型：先比较，不要同时建设三套系统</h2>
+<div class="grid">
+ <div class="card">
+  <span class="tag green">优先验证</span>
+  <h3>givemotion</h3>
+  <p>适合 Agent 反复修改、局部增量渲染、自动检查和低代码量工作流。MIT 许可，项目较新，生态规模较小。</p>
+  <a href="https://github.com/givemotion/givemotion">GitHub →</a>
+ </div>
+ <div class="card">
+  <span class="tag">对照验证</span>
+  <h3>HyperFrames</h3>
+  <p>功能集、Blocks 和制作生态较丰富，适合希望拥有更多现成能力、桌面/云端制作选项的团队。</p>
+  <a href="https://github.com/heygen-com/hyperframes">GitHub →</a>
+ </div>
+ <div class="card">
+  <span class="tag purple">工程化备选</span>
+  <h3>Remotion</h3>
+  <p>React 组件体系和成熟生态突出。适合数据驱动、模板化、长期组件库；许可需按组织人数和自动化用途核对。</p>
+  <a href="https://github.com/remotion-dev/remotion">GitHub →</a>
+ </div>
+</div>
+<div class="callout orange" style="margin-top:16px">
+<b>重要更新：</b>givemotion 官方项目页会持续更新测试轮次和版本。用户截图中的结果属于特定轮次，不应与之后的测试数据混为一谈。做最终决策时，应记录测试日期、commit / release、机器配置、Brief、渲染设置、原始评分和视频文件。
+</div>
+<h3 style="margin-top:22px">建议用同一段 60 秒纪录片做公平测试</h3>
+<div class="checklist">
+ <div class="check">□ 10 秒：片头与标题动画</div>
+ <div class="check">□ 10 秒：真人旁白与动态字幕</div>
+ <div class="check">□ 10 秒：事件时间线</div>
+ <div class="check">□ 10 秒：人物 / 组织关系图</div>
+ <div class="check">□ 10 秒：地理地图与路径动画</div>
+ <div class="check">□ 10 秒：一个 3D 技术结构镜头</div>
+ <div class="check">□ 修改一个镜头，测局部重渲染时间</div>
+ <div class="check">□ 检查中文字体、换行、遮挡和字幕同步</div>
+ <div class="check">□ 测量冷启动、热渲染、峰值内存和 GPU 利用率</div>
+ <div class="check">□ 比较人工审美，而不只比较 AI 评分</div>
+</div>
+</section>
+
+<section id="repos">
+<h2>八、GitHub 项目总表</h2>
+<div class="card">
+<table>
+<tr><th>路线</th><th>项目</th><th>GitHub / 官网</th><th>定位</th></tr>
+<tr><td>HTML / DOM</td><td>givemotion</td><td><a href="https://github.com/givemotion/givemotion">GitHub</a></td><td>Agent-native HTML-to-video</td></tr>
+<tr><td>HTML / DOM</td><td>HyperFrames</td><td><a href="https://github.com/heygen-com/hyperframes">GitHub</a></td><td>HTML 视频框架</td></tr>
+<tr><td>动画库</td><td>GSAP</td><td><a href="https://gsap.com/">官网</a></td><td>时间轴与运动动画</td></tr>
+<tr><td>React</td><td>Remotion</td><td><a href="https://github.com/remotion-dev/remotion">GitHub</a></td><td>React 程序化视频</td></tr>
+<tr><td>Scene Graph</td><td>Motion Canvas</td><td><a href="https://github.com/motion-canvas/motion-canvas">GitHub</a></td><td>TypeScript 场景动画</td></tr>
+<tr><td>Scene Graph</td><td>Revideo</td><td><a href="https://github.com/redotvideo/revideo">GitHub</a></td><td>程序化视频流水线</td></tr>
+<tr><td>数学 / 科学</td><td>Manim Community</td><td><a href="https://github.com/ManimCommunity/manim">GitHub</a></td><td>数学与科学动画</td></tr>
+<tr><td>合成 / 编码</td><td>FFmpeg</td><td><a href="https://github.com/FFmpeg/FFmpeg">GitHub</a></td><td>编码、滤镜、混音、封装</td></tr>
+<tr><td>合成 / 编辑</td><td>MoviePy</td><td><a href="https://github.com/Zulko/moviepy">GitHub</a></td><td>Python 视频编辑</td></tr>
+<tr><td>声明式剪辑</td><td>Editly</td><td><a href="https://github.com/mifi/editly">GitHub</a></td><td>JSON / JS 视频编辑</td></tr>
+<tr><td>3D</td><td>Three.js</td><td><a href="https://github.com/mrdoob/three.js">GitHub</a></td><td>实时 WebGL 3D</td></tr>
+<tr><td>3D</td><td>Blender</td><td><a href="https://github.com/blender/blender">GitHub</a></td><td>建模、动画、离线渲染</td></tr>
+</table>
+</div>
+</section>
+
+<section id="conclusion">
+<h2>结论</h2>
+<div class="card" style="background:#eef4ee">
+<p style="font-size:21px;line-height:1.55;margin-top:0"><b>不要把程序化视频理解成“选一个引擎”。更好的理解是：建立一套由 Agent 驱动、由不同视觉技术协作、由统一声音时间轴控制的纪录片生产系统。</b></p>
+<p>对你的 OSINT 事件纪录片，先把 HTML / DOM 路线作为主创作方向，重点对照 givemotion 与 HyperFrames；保留 Remotion 作为工程化备选；用 Manim / Motion Canvas 处理专项解释动画，用 Three.js / Blender 制作 3D，用 FFmpeg 完成最终合成。</p>
+<p>真正决定系统长期价值的，不只是渲染器，而是 <b>VoiceTimeline、证据与画面关联、Review Loop、局部重渲染、版本管理和可追溯性</b>。</p>
+</div>
+</section>
+
+<footer class="footer">
+<h3>资料与链接说明</h3>
+<ul>
+<li><a href="https://github.com/givemotion/givemotion">givemotion 官方仓库</a>：功能、Agent Skill、Review / Check / Snapshot、增量渲染和实验记录。项目发展很快，应以当前仓库文档为准。</li>
+<li><a href="https://github.com/heygen-com/hyperframes">HyperFrames 官方仓库</a>：HTML 视频制作框架、Blocks 与工具链。</li>
+<li><a href="https://www.remotion.dev/docs">Remotion 官方文档</a>；<a href="https://www.remotion.dev/docs/license/pricing">Remotion 许可与价格</a>。</li>
+<li><a href="https://motioncanvas.io/docs/">Motion Canvas 文档</a>；<a href="https://github.com/redotvideo/revideo">Revideo 仓库</a>。</li>
+<li><a href="https://docs.manim.community/">Manim 文档</a>；<a href="https://ffmpeg.org/documentation.html">FFmpeg 文档</a>。</li>
+<li>YouTube 链接用于技术学习和视觉参考；部分项目没有成熟的官方代表作品集，因此使用了项目搜索入口或 Showcase。</li>
+</ul>
+<p>本文是技术路线研究与选型建议，不构成对各项目当前性能、许可或兼容性的永久保证。正式部署前应核对当前版本、许可证、依赖和本机测试结果。</p>
+</footer>
+
+</main>
+</div>
+<script>
+(function(){
+ var links=[].slice.call(document.querySelectorAll('aside.toc a'));
+ var map={};
+ links.forEach(function(a){map[a.getAttribute('href').slice(1)]=a;});
+ var obs=new IntersectionObserver(function(es){
+  es.forEach(function(e){
+   if(e.isIntersecting){
+    links.forEach(function(a){a.classList.remove('active');});
+    var a=map[e.target.id]; if(a){a.classList.add('active');}
+   }
+  });
+ },{rootMargin:'-12% 0px -70% 0px'});
+ ['benchmark','review-loop','taxonomy','route-1','route-2','route-3','route-4','route-5','3d','comparison','youtube','architecture','decision','repos','conclusion'].forEach(function(id){
+  var el=document.getElementById(id); if(el){obs.observe(el);}
+ });
+})();
+</script>
+</body>
+</html>

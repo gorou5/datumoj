@@ -1,0 +1,684 @@
+
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="表記ゆれ、实体解析与跨组织数据互操作开放研究计划">
+<title>表記ゆれ：从文字差异到实体解析｜研究计划 0.5 — DATUMOJ 计划</title>
+<style>
+:root{
+ --bg:#faf9f6;--paper:#fff;--ink:#1c1f23;--muted:#5c6470;
+ --line:#e3e1da;--accent:#3d7a44;--blue:#e9f5f2;
+ --green:#eef4ee;--orange:#fdf1e4;--red:#fbf0ee;
+ --mono:ui-monospace,SFMono-Regular,Menlo,monospace
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);
+font:15.5px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC",
+"Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+header{background:var(--bg);color:var(--ink);padding:56px 24px 36px;border-bottom:2px solid #1c1f23}
+header .inner,main,footer{max-width:1080px;margin:auto}
+.kicker{font:12px var(--mono);letter-spacing:.16em;color:var(--accent)}
+h1{font-size:clamp(34px,6vw,62px);line-height:1.12;
+letter-spacing:-.04em;margin:18px 0;max-width:900px}
+header p{max-width:800px;color:#3c434c;font-size:18px}
+.meta{font:12px var(--mono);color:var(--muted);margin-top:28px}
+main{padding:40px 24px 90px}
+nav{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:42px}
+nav a,.tag{font-size:12px;color:var(--accent);text-decoration:none;
+border:1px solid var(--line);padding:5px 10px;border-radius:999px;
+background:var(--paper)}
+section{margin-bottom:58px;scroll-margin-top:20px}
+h2{font-size:27px;line-height:1.3;margin:0 0 20px;
+border-bottom:1px solid var(--line);padding-bottom:12px}
+h3{font-size:19px;margin:26px 0 8px}
+p{margin:10px 0}
+.lead{font-size:20px;line-height:1.65;max-width:900px}
+.small{font-size:13px;color:var(--muted)}
+.card{background:var(--paper);border:1px solid var(--line);
+border-radius:10px;padding:20px;margin:16px 0}
+.callout{background:var(--green);border-left:4px solid var(--accent);
+padding:14px 18px;margin:20px 0}
+.warn{background:var(--orange);border-left-color:#cf7226}
+.blue{background:var(--blue);border-left-color:#1f7a6d}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.grid .card{margin:0}
+.stat{font:700 32px var(--mono);color:var(--accent)}
+table{width:100%;border-collapse:collapse;background:var(--paper);
+font-size:14px;margin:16px 0;border:1px solid var(--line)}
+th,td{padding:11px 13px;text-align:left;vertical-align:top;
+border-bottom:1px solid var(--line)}
+th{background:#f2f0ea}
+.pipeline{display:flex;flex-wrap:wrap;align-items:stretch;gap:8px;margin:20px 0}
+.step{flex:1 1 145px;background:var(--paper);border:1px solid var(--line);
+border-radius:10px;padding:14px}
+.step b{display:block;color:var(--accent);font:12px var(--mono)}
+.arrow{align-self:center;color:var(--muted)}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#20242a;
+color:#e8eee9;padding:18px;border-radius:10px;font:13px/1.65 var(--mono)}
+a{color:var(--accent)}
+li{margin:7px 0}
+footer{border-top:1px solid var(--line);padding:24px;color:var(--muted);font-size:13px}
+@media(max-width:720px){
+ header{padding:44px 20px}
+ main{padding:28px 17px}
+ .grid{grid-template-columns:1fr}
+ table{font-size:12px}
+ th,td{padding:8px}
+}
+</style>
+</head>
+<body><!-- plannav --><div style="background:#faf9f6;border-bottom:1px solid #e3e1da;padding:10px 20px;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;font-size:14px;line-height:1.5"><a href="../" style="color:#5c6470;text-decoration:none;margin-right:16px">计划总览</a><a href="../orbis/" style="color:#5c6470;text-decoration:none;margin-right:16px">资源目录</a><a href="../cases/" style="color:#5c6470;text-decoration:none;margin-right:16px">融合案例</a><a href="../verify/" style="color:#5c6470;text-decoration:none;margin-right:16px">失真验证</a><a href="../hf-gov/" style="color:#5c6470;text-decoration:none;margin-right:16px">HF 调查</a><span style="float:right"><a href="https://datumoj.com/navi/" style="color:#5c6470;text-decoration:none">导航</a></span></div>
+
+
+<header>
+<div class="inner">
+<div class="kicker">OPEN RESEARCH PROJECT / VERSION 0.5</div>
+<h1>表記ゆれ<br>从文字差异到实体解析</h1>
+<p class="lead">建立跨组织、跨系统、跨字符体系的实体识别基础设施，让日本的数据能够在不强迫所有来源统一表记的情况下实现互操作。</p>
+<div class="meta">研究版本 0.5 · 2026-11-02 · Japan / Entity Resolution / Data Interoperability · DATUMOJ 计划子页</div>
+</div>
+</header>
+
+<main>
+<nav>
+<a href="#history">研究脉络</a>
+<a href="#question">研究问题</a>
+<a href="#japan">日本现场</a>
+<a href="#method">研究方法</a>
+<a href="#data">训练数据</a>
+<a href="#architecture">基础设施</a>
+<a href="#awards">开放创新大奖</a>
+<a href="#organization">开放协作</a>
+<a href="#pilot">试点</a>
+<a href="#roadmap">第10回路线</a>
+<a href="#risks">风险与治理</a>
+<a href="#sources">来源</a>
+</nav>
+
+<section id="history">
+<h2>00 / 研究的形成过程</h2>
+
+<h3>第一阶段：从日本是不是表記ゆれ最严重的国家开始</h3>
+<p>最初的问题是：表記ゆれ这个问题，全世界是不是日本最严重？</p>
+<p>目前没有统一的国际指标，能够同时比较各国的表记差异发生率、身份误判率和治理成本，因此不能严谨地断言日本是全世界最严重的国家。</p>
+<p>但日本是一个特别值得研究的现场：汉字新旧字体、异体字、外字、假名、罗马字、姓名特殊字形、地方行政系统和历史数据长期并存。</p>
+
+<h3>第二阶段：从字符问题转向实体问题</h3>
+<p>如果研究只停留在字符标准化，最终很容易变成异体字映射、字体兼容和文本清洗工程。</p>
+<p>但我们真正关心的是：不同系统中的记录，如何判断是否属于同一个现实世界实体？</p>
+<div class="callout">
+<strong>关键转变：</strong>
+表記ゆれ不是简单的文本清洗问题，而是跨系统身份识别和数据互操作性问题。
+</div>
+
+<h3>第三阶段：不再另造中间标准，直接研究实体解析</h3>
+<p>研究不把文字标准化、语义标准化和实体解析设计成必须依次建设的三层系统，也不另行发明一套中间标准。</p>
+<p>直接从真实世界的数据出发，构造实体关系训练集，让模型学习不同表记背后的实体关系。字符差异、读音、地址、编号、时间和来源，只作为判断实体关系的证据。</p>
+
+<h3>第四阶段：从研究方法走向社会基础设施</h3>
+<p>后续讨论将目标收敛为跨组织、跨系统、跨字符体系的实体识别基础设施。它不要求所有数据来源改变自己的原始表记，而是通过实体关系连接不同来源的数据。</p>
+
+<h3>第五阶段：从技术研究走向开放创新项目</h3>
+<p>日本开放创新大奖的历史案例说明，真正具有社会影响力的项目往往不只是技术产品，而是多个独立组织共同形成的数据、平台、标准、应用和持续协作机制。</p>
+<p>因此，本研究开始考虑如何从一个可验证的技术实验，发展为多组织共同参与的开放基础设施，并在2027年准备第10回日本开放创新大奖申请。</p>
+</section>
+
+<section id="question">
+<h2>01 / 核心研究问题</h2>
+<p class="lead">两个字符串不一样，不代表它们指向不同实体；两个字符串很相似，也不代表它们指向同一个实体。</p>
+
+<div class="grid">
+<div class="card">
+<div class="stat">A ≠ B</div>
+<strong>字符串不同</strong>
+<p>斎藤、斉藤、齋藤、齊藤可能是不同表记，但不能仅凭文本差异判断是否为同一人。</p>
+</div>
+<div class="card">
+<div class="stat">A ≈ B</div>
+<strong>字符串相似</strong>
+<p>同姓同名、同名企业、同地址机构也可能是完全不同的实体。</p>
+</div>
+</div>
+
+<h3>核心任务</h3>
+<p>给定来自不同来源的一条或多条记录，判断它们是否指向同一个现实世界实体，并在证据充分时建立实体关系。</p>
+
+<h3>研究假设</h3>
+<ol>
+<li>在限定领域内，多字段上下文证据可以比单纯字符串规则更准确地识别同一实体。</li>
+<li>高质量、可核验的正负训练对，比大量未经核验的字形映射更有价值。</li>
+<li>不同领域需要不同训练样本和错误成本，但可以共享实体解析实验框架。</li>
+<li>保留来源原始表记，同时建立跨来源实体关系，可以降低强制标准化带来的数据损失和迁移成本。</li>
+<li>开放的关系模型、评估基准和接口，可以促进不同组织采用同一套互操作能力。</li>
+</ol>
+</section>
+
+<section id="japan">
+<h2>02 / 日本为什么是重要的研究现场</h2>
+
+<h3>2.1 多层文字复杂性</h3>
+<ul>
+<li>汉字、平假名、片假名和罗马字并存。</li>
+<li>新字体、旧字体、异体字和外字并存。</li>
+<li>姓名、地名、企业名称和机构名称具有历史变化。</li>
+<li>全角、半角、标点、送假名和外来语转写产生不同表示。</li>
+<li>不同系统可能采用不同字符集、字体和历史数据结构。</li>
+</ul>
+
+<figure style="margin:20px 0;background:#fff;border:1px solid var(--line);border-radius:10px;padding:16px;max-width:460px">
+<img src="sai-variants.png" alt="同一个「斉」字的多种字形" style="display:block;width:100%;height:auto">
+<figcaption class="small" style="margin-top:10px">同一个「斉」字的多种字形：笔画的细微差异，在不同系统里就是不同的文字记录。</figcaption>
+</figure>
+
+<h3>2.2 数字厅行政文字标准化</h3>
+<p>日本数字厅推动地方公共团体核心业务系统文字标准化，目的之一是减少自治体各自造字、外字维护和跨系统信息交换的障碍。</p>
+
+<div class="grid">
+<div class="card"><div class="stat">约163万</div><strong>户籍系统文字记录</strong><p class="small">数字厅引用法务省调查的数据。不是163万个互不相同的汉字。</p></div>
+<div class="card"><div class="stat">约70万</div><strong>去重后的文字记录</strong><p class="small">去重后仍有大量文字图形需要处理。</p></div>
+<div class="card"><div class="stat">约55万</div><strong>可与MJ对应</strong><p class="small">可与文字信息基盘字符对应的部分。</p></div>
+<div class="card"><div class="stat">约7万</div><strong>行政事务标准文字</strong><p class="small">以文字信息基盘为基础，并纳入实际户籍使用的追加文字。</p></div>
+</div>
+
+<h3>2.3 行政文字标准化解决了什么</h3>
+<ul>
+<li>减少自治体和供应商各自造字、维护外字的负担。</li>
+<li>改善地方公共团体系统之间的字符交换。</li>
+<li>为旧系统向标准化系统迁移提供共同的文字基础。</li>
+<li>通过字符图形清单、字体和映射机制管理复杂文字。</li>
+</ul>
+
+<h3>2.4 必须区分的五个概念</h3>
+<table>
+<tr><th>层次</th><th>含义</th><th>例子</th></tr>
+<tr><td>字符集</td><td>系统允许表示哪些字符</td><td>Unicode、JIS相关字符集合</td></tr>
+<tr><td>字形</td><td>字符实际呈现的视觉形态</td><td>旧字体、异体字、字体差异</td></tr>
+<tr><td>图形标识</td><td>对具体字符图形进行引用和区分</td><td>行政事务标准文字图形标识</td></tr>
+<tr><td>字符编码</td><td>字符在计算机中的编码表示</td><td>UTF-8</td></tr>
+<tr><td>实体身份</td><td>现实世界中对象的身份关系</td><td>某一家法人、某个机构或某个人</td></tr>
+</table>
+
+<div class="callout warn">
+数字厅没有发明新的UTF-8。相关行政规范涉及字符集合、图形、字体、编码及旧新系统兼容。不能将这些不同层次混称为“新编码”。
+</div>
+
+<h3>2.5 本研究与数字厅工作的关系</h3>
+<p>本研究不否定字符标准化。字符标准化解决字符能否被正确表示、保存和交换；实体解析解决不同记录是否属于同一个现实对象。</p>
+<p>即使字符标准化已经完成，两个不同系统仍可能因为名称变化、地址变化、历史记录、编号缺失和数据质量差异而无法确认实体关系。</p>
+<p><strong>本研究是字符标准化之上的互补能力，而不是替代数字厅的字符标准化工作。</strong></p>
+</section>
+
+<section id="method">
+<h2>03 / 研究方法：直接从真实数据学习实体关系</h2>
+
+<div class="pipeline">
+<div class="step"><b>01 / SOURCE</b>真实数据源<br>行政、法人、机构、公开名录</div>
+<div class="arrow">→</div>
+<div class="step"><b>02 / PAIRS</b>候选记录对<br>可能指向同一实体的记录</div>
+<div class="arrow">→</div>
+<div class="step"><b>03 / LABEL</b>实体关系标注<br>同一、不同、不确定</div>
+<div class="arrow">→</div>
+<div class="step"><b>04 / MODEL</b>模型训练与校准<br>学习多字段证据组合</div>
+<div class="arrow">→</div>
+<div class="step"><b>05 / DECIDE</b>匹配和人工复核<br>归并、拒绝或待核验</div>
+</div>
+
+<h3>3.1 模型输入不应只有字符串</h3>
+<table>
+<tr><th>证据</th><th>字段例子</th><th>作用与限制</th></tr>
+<tr><td>名称</td><td>原始名称、简称、旧称、别名</td><td>核心线索，但同名率可能很高。</td></tr>
+<tr><td>文字与读音</td><td>汉字、假名、罗马字、字符差异</td><td>解释表记差异，不能独立确认身份。</td></tr>
+<tr><td>稳定标识</td><td>法人番号、登记编号、来源内部ID</td><td>强证据，但需要检查覆盖范围与有效时间。</td></tr>
+<tr><td>空间属性</td><td>地址、邮编、坐标</td><td>地址变化和同址多实体会造成歧义。</td></tr>
+<tr><td>时间属性</td><td>登记日期、迁址日期、名称变更日期</td><td>判断历史连续性。</td></tr>
+<tr><td>关系属性</td><td>代表者、关联机构、分支机构</td><td>提供关系证据，但关系可能变化。</td></tr>
+<tr><td>来源属性</td><td>数据源、采集时间、记录类型</td><td>用于可信度判断和追溯。</td></tr>
+</table>
+
+<h3>3.2 样本关系标签</h3>
+<ul>
+<li><code>same_entity</code>：同一实体。</li>
+<li><code>different_entity</code>：不同实体。</li>
+<li><code>uncertain</code>：证据不足，不能强行判断。</li>
+</ul>
+
+<h3>3.3 研究中必须保留的判断边界</h3>
+<table>
+<tr><th>观察到的现象</th><th>可以提出的问题</th><th>不能直接推出的结论</th></tr>
+<tr><td>字形不同</td><td>是否属于同一实体的不同表记？</td><td>不能直接推出同一人。</td></tr>
+<tr><td>读音相同</td><td>是否有其他证据支持匹配？</td><td>同音不等于同一实体。</td></tr>
+<tr><td>名称相同</td><td>地址、编号、时间是否一致？</td><td>同名不等于同一实体。</td></tr>
+<tr><td>编号相同</td><td>编号是否稳定、权威且处于有效期？</td><td>不能忽略编号错误或数据污染。</td></tr>
+</table>
+</section>
+
+<section id="data">
+<h2>04 / 训练数据：从真实实体关系中学习</h2>
+<p class="lead">训练集的基本单位不是“一个字对应另一个字”，而是“记录A与记录B是否属于同一个实体”。</p>
+
+<h3>4.1 正样本、负样本和不确定样本</h3>
+<table>
+<tr><th>类型</th><th>获取方式</th><th>训练价值</th></tr>
+<tr><td>正样本</td><td>权威编号一致、官方交叉引用、明确历史沿革</td><td>学习不同表记背后的同一实体。</td></tr>
+<tr><td>普通负样本</td><td>明确不同的权威编号或实体记录</td><td>防止错误合并。</td></tr>
+<tr><td>困难负样本</td><td>同名、近似字形、相同地址不同法人</td><td>训练模型区分真实歧义。</td></tr>
+<tr><td>不确定样本</td><td>证据冲突或不足</td><td>训练拒绝判断和人工复核机制。</td></tr>
+</table>
+
+<h3>4.2 训练数据结构示例</h3>
+<pre>{
+  "record_a": {
+    "source": "source_01",
+    "name_raw": "某法人名称",
+    "address_raw": "原始地址",
+    "identifier": "source_identifier",
+    "valid_from": "2024-04-01"
+  },
+  "record_b": {
+    "source": "source_02",
+    "name_raw": "同一法人另一种表记",
+    "address_raw": "另一来源地址",
+    "identifier": "source_identifier",
+    "valid_from": "2024-04-01"
+  },
+  "label": "same_entity",
+  "evidence": [
+    "authoritative_identifier_match",
+    "official_cross_reference"
+  ],
+  "confidence": "verified"
+}</pre>
+
+<h3>4.3 训练纪律</h3>
+<ol>
+<li>以实体为单位切分训练集、验证集和测试集，避免同一实体数据泄漏。</li>
+<li>保留所有原始表记、来源和时间，不在入库前抹掉差异。</li>
+<li>困难负样本必须足够，不能只训练明显不同的样本。</li>
+<li>标签证据必须独立于模型预测。</li>
+<li>权威编号、人工核验、弱监督推断必须分别记录。</li>
+<li>对不确定样本保留不确定状态，不强迫模型给出答案。</li>
+</ol>
+
+<div class="callout">
+第一轮研究应优先从法人或公开机构实体开始。它们更容易获得权威标识和公开记录，适合建立可验证的实验。
+</div>
+</section>
+
+<section id="architecture">
+<h2>05 / 从实体解析模型到互操作基础设施</h2>
+
+<h3>5.1 总体结构</h3>
+<div class="pipeline">
+<div class="step"><b>DATA SOURCES</b>多个组织的数据<br>原始记录</div>
+<div class="arrow">→</div>
+<div class="step"><b>ER ENGINE</b>实体解析<br>候选生成与判断</div>
+<div class="arrow">→</div>
+<div class="step"><b>ENTITY RELATIONS</b>实体关系<br>证据、时间、来源</div>
+<div class="arrow">→</div>
+<div class="step"><b>INTEROPERABILITY</b>互操作接口<br>跨系统查询和关联</div>
+</div>
+
+<h3>5.2 原始数据层</h3>
+<p>各数据来源保留自己的原始记录、字段和表记。系统不要求来源组织先改变其字符或名称表达。</p>
+
+<h3>5.3 实体解析层</h3>
+<p>模型利用字符差异、名称、地址、编号、时间、上下文和来源等证据，识别候选记录之间的实体关系。</p>
+
+<h3>5.4 实体关系层</h3>
+<p>关系层不只是把多条记录合并成一个新ID。它应保留来源记录与实体关系之间的证据链。</p>
+<ul>
+<li><code>CONFIRMED_SAME</code>：证据充分，确认同一实体。</li>
+<li><code>PROBABLE_SAME</code>：高度可能相同，等待复核。</li>
+<li><code>DIFFERENT</code>：有证据支持不同实体。</li>
+<li><code>RELATED</code>：存在关联，但并非同一实体。</li>
+<li><code>HISTORICAL_SUCCESSOR</code>：历史继承、合并或承继关系。</li>
+<li><code>UNRESOLVED</code>：证据不足。</li>
+</ul>
+
+<h3>5.5 为什么不能简单合并记录</h3>
+<p>同一法人可能经历改名、迁址、合并或分立。历史记录不应被覆盖。系统需要表达“同一实体在不同时期的不同状态”，也需要表达“有关联但不是同一实体”的情况。</p>
+
+<h3>5.6 互操作接口</h3>
+<p>不同组织可以通过API查询实体关系，而不必把所有原始数据集中到同一个数据库。接口应支持来源标识、关系类型、有效时间、证据摘要和撤销状态。</p>
+
+<div class="callout blue">
+实体ID不是新的法律身份凭证，也不能取代法人登记或政府身份记录。它是跨来源记录之间的关联机制。
+</div>
+</section>
+
+<section id="awards">
+<h2>06 / 日本开放创新大奖：第1至第8回案例研究</h2>
+<p>研究开放创新大奖，是为了理解日本社会如何认可跨组织创新，以及一个技术项目如何从单一成果发展为多个组织共同参与的社会机制。</p>
+
+<div class="callout warn">
+<strong>证据边界：</strong>获奖名单可以证明项目名称、奖项和名单所列参与主体；不能仅凭获奖事实推断项目今天仍在运营、已经产生收入或实现了全部社会目标。项目实际效果必须逐项查阅官方概要、运营报告、论文或独立证据。
+</div>
+
+<h3>6.1 第1回（平成30年度）</h3>
+<table>
+<tr><th>项目</th><th>主要研究价值</th></tr>
+<tr><td>弘前大学健康未来创新计划</td><td>健康大数据、多主体数据汇集和长期研究。</td></tr>
+<tr><td>实时海啸浸水损害预测系统</td><td>多源数据、模型和公共部门协作。</td></tr>
+<tr><td>东北基础设施管理平台</td><td>跨组织基础设施数据平台。</td></tr>
+<tr><td>基础研究阶段的产学共创</td><td>组织对组织的持续合作。</td></tr>
+<tr><td>再生医疗国家联盟</td><td>研究机构、医疗资源和产业协作。</td></tr>
+<tr><td>遗传改良蚕丝平台</td><td>跨学科技术和产业生态。</td></tr>
+</table>
+<p><strong>与本研究的关系：</strong>健康大数据和基础设施管理平台展示了数据跨组织使用的价值；其共同点是单一组织无法独立形成完整的数据能力。</p>
+
+<h3>6.2 第2回（令和元年度）</h3>
+<ul>
+<li>MUJIN通用智能机器人控制器。</li>
+<li>翻訳バンク：汇集大规模翻译数据，提升AI翻译能力。</li>
+<li>IoT与FinTech相关协作项目。</li>
+<li>TABETE食物浪费App与自治体合作。</li>
+</ul>
+<p><strong>与本研究的关系：</strong>翻訳バンク是重要参照。多方提供数据，形成共享能力。它展示了数据汇集和协作机制的价值，但翻译数据与身份数据的隐私、误用风险并不相同。</p>
+
+<h3>6.3 第3回（令和2年度）</h3>
+<ul>
+<li>社会决策算法的开源开发与实施基础。</li>
+<li>神户消防团智能信息系统及灾害信息共享。</li>
+<li>其他AI、产业、灾害和医疗领域的跨组织项目。</li>
+</ul>
+<p><strong>与本研究的关系：</strong>开源技术与公共部门应用的组合说明，开放算法、共同开发和社会实施可以形成长期协作基础。</p>
+
+<h3>6.4 第4回（令和3年度）</h3>
+<ul>
+<li>携帯電話基地局数据生成的人口流动统计：NTT Docomo、法政大学、国土交通省等参与。</li>
+<li>シブヤフォント：将残障人士创作作品转化为公共使用资源。</li>
+<li>avatarin、JAXA、大分相关远程存在技术协作。</li>
+</ul>
+<p><strong>与本研究的关系：</strong>人口流动统计是企业数据能力与公共政策需求结合的案例。它提醒本项目：跨组织数据利用必须同时设计数据来源、用途、权限和隐私边界。</p>
+
+<h3>6.5 第5回（令和4年度）</h3>
+<p>本版本暂不逐项补写第5回项目名称。应以原始获奖名单PDF对应页面为准，再与内阁府年度获奖项目概要逐项核验。未核验前不使用二手概括替代项目事实。</p>
+
+<h3>6.6 第6回（令和5年度）</h3>
+<p>本版本暂不逐项补写第6回项目名称。需要从原始名单PDF提取完整项目、奖项和参与主体，再查阅对应官方项目概要。</p>
+
+<h3>6.7 第7回（令和6年度）</h3>
+<table>
+<tr><th>项目</th><th>组织/领域</th><th>可借鉴之处</th></tr>
+<tr><td>月面机器人SORA-Q</td><td>JAXA、TAKARA TOMY、Sony、同志社大学</td><td>跨行业组织协作。</td></tr>
+<tr><td>下一代无线LAN漫游基础设施</td><td>大学、企业及相关机构</td><td>基础设施、标准和国际协作。</td></tr>
+<tr><td>自动驾驶车辆合流支援系统</td><td>官民合作</td><td>跨组织信息互操作。</td></tr>
+<tr><td>3D细胞培养技术</td><td>大学与产业企业</td><td>研究成果产业化。</td></tr>
+<tr><td>AI胎儿心律不整诊断支持</td><td>医疗与AI</td><td>专业知识整合与真实场景验证。</td></tr>
+<tr><td>食品安全微生物鉴定联盟</td><td>产业与研究机构</td><td>多主体检测与数据协作。</td></tr>
+<tr><td>HVC KYOTO</td><td>医疗创业生态系统</td><td>生态系统型协作。</td></tr>
+<tr><td>奄美岛无人机平时/灾害应对服务</td><td>地方公共服务</td><td>多场景共用基础设施。</td></tr>
+</table>
+
+<h3>6.8 第8回（令和7年度）</h3>
+<table>
+<tr><th>项目</th><th>领域</th><th>与本研究的关系</th></tr>
+<tr><td>「もう一度、話す喜びを！」临床需求开放创新</td><td>医疗</td><td>真实需求驱动的跨主体创新。</td></tr>
+<tr><td>机器人手术血管贴带设备</td><td>医疗器械</td><td>工程、临床和产业协作。</td></tr>
+<tr><td>洋上数据中心</td><td>ICT基础设施</td><td>基础设施与跨行业资源整合。</td></tr>
+<tr><td>地方创生双向循环型产学共创模式</td><td>地方与大学</td><td>区域长期协作。</td></tr>
+<tr><td>牙周病治疗器与行为改变App</td><td>医疗与数字服务</td><td>设备、数据与用户行为结合。</td></tr>
+<tr><td>AI/AR非接触式体重估算装置</td><td>农业与AI</td><td>算法与业务流程结合。</td></tr>
+<tr><td>北海道大学与企业开发抗COVID药物</td><td>医药研发</td><td>大学与企业协作。</td></tr>
+<tr><td>共同运输数据库普及</td><td>物流</td><td>跨企业数据共享。</td></tr>
+<tr><td>食品端材价值再造</td><td>食品与环境</td><td>跨产业资源重新组织。</td></tr>
+<tr><td>灾害厕所、产业人才培养、智能农业等特别奖</td><td>社会与产业</td><td>多主体协作与实际应用。</td></tr>
+</table>
+
+<h3>6.9 八届案例的初步分类</h3>
+<table>
+<tr><th>类型</th><th>代表性案例</th><th>对本项目的启示</th></tr>
+<tr><td>数据汇集型</td><td>健康大数据、翻訳バンク、人口流动统计</td><td>多组织数据能够产生单一主体无法获得的价值。</td></tr>
+<tr><td>公共基础设施型</td><td>海啸预测、基础设施管理、无线LAN漫游</td><td>基础设施必须考虑长期维护与跨组织采用。</td></tr>
+<tr><td>跨组织研发型</td><td>SORA-Q、医疗器械、药物研发</td><td>协作机制本身是创新的一部分。</td></tr>
+<tr><td>产业生态型</td><td>HVC KYOTO、地方产学共创</td><td>需要形成持续参与者网络。</td></tr>
+<tr><td>社会实施型</td><td>灾害应对、医疗、食品浪费、物流</td><td>技术必须进入真实业务场景并产生可量化价值。</td></tr>
+</table>
+
+<h3>6.10 对本项目最有价值的参照</h3>
+<ol>
+<li><strong>翻訳バンク：</strong>多主体数据汇集形成共享能力。</li>
+<li><strong>人口流动统计：</strong>企业数据能力与公共需求结合。</li>
+<li><strong>基础设施管理平台：</strong>跨组织数据整合。</li>
+<li><strong>无线LAN漫游基础设施：</strong>共同标准和社会实施。</li>
+<li><strong>共同运输数据库：</strong>跨企业协作形成行业基础设施。</li>
+</ol>
+<p>本项目最接近数据汇集型和公共基础设施型的交叉区域。真正需要证明的不是模型有多复杂，而是多个独立组织能否因此实现此前无法实现、或成本明显更高的数据互操作。</p>
+</section>
+
+<section id="organization">
+<h2>07 / 开放研究与协作组织</h2>
+
+<h3>7.1 项目不应只是一个软件产品</h3>
+<p>如果项目最终只是一个公司开发、销售的模糊匹配软件，那么它的开放创新属性有限。</p>
+<p>如果多个组织共同定义问题、提供数据、参与验证、维护开放接口和基准规范，项目才可能形成跨组织基础设施。</p>
+
+<h3>7.2 建议的协作角色</h3>
+<table>
+<tr><th>参与者</th><th>责任</th></tr>
+<tr><td>项目发起团队</td><td>技术架构、实体解析引擎、API和项目协调。</td></tr>
+<tr><td>大学研究团队</td><td>实验设计、标注方法、独立评估和论文研究。</td></tr>
+<tr><td>数据提供组织</td><td>提供合法可用数据、业务问题和反馈。</td></tr>
+<tr><td>自治体/公共机构</td><td>提供实际公共服务场景。</td></tr>
+<tr><td>行业组织</td><td>协调共同需求、标准和推广。</td></tr>
+<tr><td>独立评估者</td><td>检查准确率、误匹配和社会效果。</td></tr>
+</table>
+
+<h3>7.3 开放成果</h3>
+<ul>
+<li>实体关系类型定义。</li>
+<li>数据字段和来源元数据规范。</li>
+<li>实体解析API。</li>
+<li>基准测试方法和评估脚本。</li>
+<li>匹配证据解释格式。</li>
+<li>许可允许范围内的测试数据与合成数据。</li>
+</ul>
+
+<h3>7.4 开放不等于无条件公开</h3>
+<p>个人信息、户籍数据、医疗数据和其他受限制数据，不能因为项目称为开放研究就默认公开。可以开放方法、接口、统计结果和合成样本，而将受限数据保留在授权环境内。</p>
+</section>
+
+<section id="pilot">
+<h2>08 / 第一阶段试点：法人实体解析</h2>
+
+<h3>8.1 为什么先做法人</h3>
+<p>不建议第一阶段直接处理自然人姓名或居民数据。法人数据通常有较明确的公开登记信息、法人番号、名称变更记录和公开供应商名录，比较容易建立可核验的正负样本。</p>
+
+<h3>8.2 候选数据源</h3>
+<ul>
+<li>国税厅法人番号公表网站。</li>
+<li>自治体公开的入札参加资格者、供应商名录。</li>
+<li>企业官网和公开组织资料。</li>
+<li>行业数据库及公开企业信息。</li>
+</ul>
+
+<h3>8.3 第一轮验证问题</h3>
+<ul>
+<li>同一法人在不同名录中是否被重复记录？</li>
+<li>旧名称和现行名称是否能够关联？</li>
+<li>地址变化是否会造成实体拆分？</li>
+<li>相似名称的不同法人是否会被错误合并？</li>
+<li>缺少法人番号时，多字段证据是否能够支持可靠匹配？</li>
+</ul>
+
+<h3>8.4 内部目标指标</h3>
+<table>
+<tr><th>指标</th><th>建议目标</th></tr>
+<tr><td>记录量</td><td>10万条以上</td></tr>
+<tr><td>独立数据源</td><td>至少3个</td></tr>
+<tr><td>参与组织</td><td>至少3家</td></tr>
+<tr><td>自动匹配Precision</td><td>≥99.5%</td></tr>
+<tr><td>Recall</td><td>≥95%</td></tr>
+<tr><td>人工复核比例</td><td>低于20%</td></tr>
+<tr><td>证据保留</td><td>所有匹配结果保留证据</td></tr>
+<tr><td>运行周期</td><td>连续3个月以上</td></tr>
+</table>
+<p class="small">这些是项目内部建议目标，不是大奖官方评分标准。实际阈值要根据错误成本、数据质量和测试集结果调整。</p>
+
+<h3>8.5 对照实验</h3>
+<p>至少比较三种方案：</p>
+<ol>
+<li>传统精确匹配与规则标准化。</li>
+<li>字符串、读音和地址相似度规则。</li>
+<li>使用多字段证据的监督式实体解析模型。</li>
+</ol>
+<p>使用同一独立测试集，比较Precision、Recall、错误合并率、人工复核比例和处理成本。</p>
+</section>
+
+<section id="risks">
+<h2>09 / 治理、隐私和技术风险</h2>
+<table>
+<tr><th>风险</th><th>应对</th></tr>
+<tr><td>错误合并</td><td>高风险结果人工复核，提供撤销和审计机制。</td></tr>
+<tr><td>错误拆分</td><td>保留候选关系，允许持续重新评估。</td></tr>
+<tr><td>来源数据错误</td><td>保留原始来源，不将模型推断冒充事实。</td></tr>
+<tr><td>历史关系丢失</td><td>引入有效时间和历史关系类型。</td></tr>
+<tr><td>个人信息泄露</td><td>第一阶段避开敏感自然人数据，实行数据最小化。</td></tr>
+<tr><td>平台垄断</td><td>开放接口、关系导出和可迁移机制。</td></tr>
+<tr><td>模型漂移</td><td>模型版本管理、回归测试和抽样审计。</td></tr>
+</table>
+
+<p>实体解析结果是一种带有证据和置信度的关系判断，不是法律身份凭证。系统不能替代政府登记、户籍或法人登记记录。</p>
+</section>
+
+<section id="roadmap">
+<h2>10 / 冲击第10回日本开放创新大奖：2027年路线</h2>
+
+<h3>10.1 奖项定位</h3>
+<table>
+<tr><th>方向</th><th>定位</th></tr>
+<tr><td>总务大臣赏</td><td>优先研究：ICT基础设施、信息互操作与社会实施。</td></tr>
+<tr><td>日本经济团体联合会会长赏</td><td>备选：跨企业、跨行业的产业协作。</td></tr>
+<tr><td>日本学术会议会长赏</td><td>备选：大学牵头、开放规范与学术验证。</td></tr>
+<tr><td>内阁总理大臣赏</td><td>综合性最高奖项，不是可直接指定的专业类别。</td></tr>
+</table>
+
+<h3>10.2 第9回与第10回必须区分</h3>
+<p>第9回官方公募期为2026年6月9日至8月3日17时。评审、提名公布和颁奖安排属于第9回的时间信息。</p>
+<div class="callout warn">
+第10回正式公募要项、申请资格、奖项类别和截止日期尚不能视为已发布。下面的时间表是内部倒排计划，不是官方日程。
+</div>
+
+<h3>10.3 内部倒排路线</h3>
+<table>
+<tr><th>时间</th><th>工作</th><th>交付物</th></tr>
+<tr><td>2026年11月</td><td>项目立项、确定问题和架构</td><td>项目章程、研究主页、技术设计</td></tr>
+<tr><td>2026年12月</td><td>招募大学、数据提供方和试点组织</td><td>合作框架、数据许可约定</td></tr>
+<tr><td>2027年1月</td><td>数据整理与标注</td><td>关系规范、基准数据集</td></tr>
+<tr><td>2027年2月</td><td>完成原型</td><td>解析引擎、API、证据解释</td></tr>
+<tr><td>2027年3月</td><td>第一轮验证</td><td>准确率、错误分析和成本报告</td></tr>
+<tr><td>2027年4月</td><td>跨组织试点</td><td>至少两家独立组织接入</td></tr>
+<tr><td>2027年5月</td><td>社会实施验证</td><td>使用证明、量化效果和持续运行记录</td></tr>
+<tr><td>2027年6月</td><td>核对正式要项</td><td>资格、类别和申请文件</td></tr>
+<tr><td>2027年7月</td><td>申请材料完善</td><td>最终申请稿、合作方证明</td></tr>
+<tr><td>2027年8月</td><td>按实际公募期限提交</td><td>正式申请</td></tr>
+</table>
+<p class="small">2027年8月是参照往届节奏设置的内部预留窗口，不是第10回官方截止日期。</p>
+
+<h3>10.4 申请材料需要证明什么</h3>
+<ol>
+<li>问题真实存在，而且不是单一组织的内部问题。</li>
+<li>项目涉及多个独立组织，并有明确协作机制。</li>
+<li>技术方案相较传统规则清洗具有可验证的创新性。</li>
+<li>已经在真实数据和实际业务场景中实施。</li>
+<li>存在独立评估和可量化结果。</li>
+<li>有持续运营和扩展机制，不是一次性演示。</li>
+</ol>
+</section>
+
+<section id="application">
+<h2>11 / 申请叙事草案</h2>
+
+<h3>日文项目名称</h3>
+<p><strong>表記の違いを越える、組織横断型エンティティ・インターオペラビリティ基盤の構築</strong></p>
+
+<h3>副标题</h3>
+<p>原表記を保持したまま、異なるシステムに存在する同一実体をつなぐオープンな社会基盤</p>
+
+<h3>申请书故事结构</h3>
+<ol>
+<li><strong>社会问题：</strong>不同组织、系统和字符体系中的数据无法可靠关联。</li>
+<li><strong>现有方案局限：</strong>字符统一、编码标准和规则清洗不能独立解决实体身份关系。</li>
+<li><strong>创新主张：</strong>保留来源原始表记，通过实体解析建立跨来源关系。</li>
+<li><strong>协作创新：</strong>大学、企业、自治体和行业组织共同建设开放基础设施。</li>
+<li><strong>验证成果：</strong>真实数据证明错误匹配减少、关联率提高、人工成本下降。</li>
+<li><strong>可持续性：</strong>开放接口、基准、维护机制和多方治理。</li>
+<li><strong>社会影响：</strong>从法人数据扩展到机构、公共数据和历史档案。</li>
+</ol>
+</section>
+
+<section id="open">
+<h2>12 / 开放研究计划的长期方向</h2>
+
+<p>本项目不应只以一次大奖申报为终点。大奖是验证项目社会价值和组织协作能力的一个阶段性目标。</p>
+
+<h3>长期研究方向</h3>
+<ul>
+<li>从法人实体扩展到公共机构、地名、地址和历史档案。</li>
+<li>研究跨字符体系的多源实体解析。</li>
+<li>研究实体历史变化、继承、合并和分拆关系。</li>
+<li>建立跨组织可复用的匹配证据格式。</li>
+<li>形成开放评估基准和可迁移的技术接口。</li>
+<li>在合法授权前提下，逐步研究自然人数据的高风险场景。</li>
+</ul>
+
+<div class="callout">
+<strong>最终目标不是让所有数据变成一样，而是让不同的数据能够彼此理解、关联和协作。</strong>
+</div>
+</section>
+
+<section id="sources">
+<h2>13 / 资料来源与研究纪律</h2>
+
+<h3>日本行政文字标准化</h3>
+<ul>
+<li><a href="https://www.digital.go.jp/policies/local_governments/character-specification" target="_blank">数字厅：地方公共团体信息系统中的文字标准化</a></li>
+</ul>
+
+<h3>日本开放创新大奖</h3>
+<ul>
+<li><a href="https://www8.cao.go.jp/cstp/openinnovation/prize/kako.html" target="_blank">内阁府：历届日本开放创新大奖</a></li>
+<li><a href="https://www8.cao.go.jp/cstp/openinnovation/prize/index.html" target="_blank">内阁府：日本开放创新大奖总览</a></li>
+<li><a href="https://www8.cao.go.jp/cstp/openinnovation/prize/2026.html" target="_blank">第9回公募资料</a></li>
+<li><a href="https://www8.cao.go.jp/cstp/openinnovation/prize/2025" target="_blank">第8回获奖项目概要</a></li>
+</ul>
+
+<h3>研究证据分级</h3>
+<table>
+<tr><th>类别</th><th>说明</th></tr>
+<tr><td>原始研究内容</td><td>来自0.1、0.2及本项目讨论形成的研究命题、方法和设计。</td></tr>
+<tr><td>官方事实</td><td>政府官方文件明确记载的内容。</td></tr>
+<tr><td>获奖名单事实</td><td>用户提供的第1至第8回获奖名单PDF所载项目、奖项和参与者。</td></tr>
+<tr><td>外部核验</td><td>项目概要、论文、运营报告或其他独立资料支持的事实。</td></tr>
+<tr><td>分析推论</td><td>基于事实和案例作出的研究判断。</td></tr>
+<tr><td>项目建议</td><td>试点指标、组织安排、申请路线和未来目标。</td></tr>
+</table>
+
+<div class="callout warn">
+本版本没有将未核验的第5、6回项目名称和获奖成果写成事实；也没有宣称已经完成八届全部项目的后续社会影响审计。下一轮研究应以原始PDF逐项转录，并对重点案例查阅官方项目概要及后续运营证据。
+</div>
+</section>
+
+<section id="version">
+<h2>14 / 版本记录</h2>
+<table>
+<tr><th>版本</th><th>内容</th></tr>
+<tr><td>0.1</td><td>初始研究框架，提出日本表記ゆれ问题。</td></tr>
+<tr><td>0.2</td><td>加入最初讨论、字形SVG、日本行政文字标准化背景及直接实体解析方法。</td></tr>
+<tr><td>0.3</td><td>未找到实际生成文件，不作为已交付版本。</td></tr>
+<tr><td>0.4</td><td>曾讨论加入开放创新大奖案例与第10回申报路线，但没有确认生成文件。</td></tr>
+<tr><td>0.5</td><td>以真实0.2为底稿，整合研究脉络、实体解析方法、互操作基础设施、大奖案例框架、法人试点和2027年申请路线，并明确证据边界。</td></tr>
+</table>
+</section>
+
+<footer>
+<p><strong>工作命题</strong>：不以统一所有文字为前提，而是让系统学会在原始差异中识别现实世界的同一实体。</p>
+<p>表記ゆれ与实体解析开放研究 · Version 0.5 · 2026-11-02</p>
+<p>← 返回 <a href="../">DATUMOJ 计划总览</a> ｜ 相关：<a href="../agent-org/">Agent 自组织讨论板块</a> · <a href="../hf-gov/">HF「government」数据集全量调查</a> · <a href="../orbis/">orbisdata 资源目录</a></p>
+</footer>
+</main>
+</body>
+</html>
