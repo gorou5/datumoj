@@ -7,7 +7,7 @@
 - 里程碑：每个里程碑结束时人要看到什么。
 
 ## 2. 拆成任务
-每个任务一个文件 `<任务ID>.md`，从 `docs/templates/task.md` 复制，格式以 `/Volumes/Mythos/workspace/orch-gate/docs/task-format.md` 为准。ID 以 `<前缀>-` 开头，且等于文件名。
+每个任务一个文件 `<任务ID>.md`，从 `docs/templates/task.md` 复制，格式以 `/Volumes/Mythos/workspace/system/orch-gate/docs/task-format.md` 为准。ID 以 `<前缀>-` 开头，且等于文件名。
 
 **拆的原则：**
 - **一个任务一个可自动验证的改动。** 验收命令（`acceptance.automated`）由交付机器人在任务工作区里运行，全部通过才算过。
