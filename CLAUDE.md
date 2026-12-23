@@ -12,9 +12,9 @@ orch 调度器已停用。代码任务由交付机器人派 worker、验收、�
 和人直接对话做规划时：
 1. 按 `docs/PLANNING.md` 拆任务，照 `/Volumes/Mythos/workspace/system/orch-gate/docs/task-format.md` 写任务文件：目标、`scope`、受保护文件、验收命令（解释器或工具写绝对路径）。
 2. 念给人确认。
-3. 确认后交给交付机器人（用 id 地址，不用名字，机器人的名字以后可能再改）：
+3. 确认后交给交付机器人（用 id 地址，不用名字，机器人的名字以后可能再改；真实 id 见私有配置，不在公开仓写，需要派发时向维护者索取当前地址）：
    ```bash
-   orca orchestration send --to 'bot:06a27d21-7a8d-4fd3-95e4-430b008f372f' --type handoff --subject '<项目> <任务ID>：<标题>' --body-file <任务文件>
+   orca orchestration send --to 'bot:<交付机器人 id，见私有配置>' --type handoff --subject '<项目> <任务ID>：<标题>' --body-file <任务文件>
    ```
 4. `orca` 命令用不了时，请人在 Orca 里转给交付机器人。
 
