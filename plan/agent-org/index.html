@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Agent自组织：形成、行动连续性、干扰、恢复与对抗——研究计划与思想演进记录">
+<title>Agent自组织与动态多中心治理：开放研究计划 v0.2 — DATUMOJ 计划</title>
+<style>
+:root{
+ --bg:#faf9f6;--paper:#fff;--ink:#1c1f23;--muted:#5c6470;--line:#e3e1da;
+ --accent:#3d7a44;--accent-soft:#eef4ee;--green:#1f7a6d;--green-soft:#e9f5f2;
+ --orange:#cf7226;--orange-soft:#fdf1e4;--red:#b3382e;--red-soft:#fbf0ee;
+ --purple:#6746a5;--purple-soft:#f4effc;--shadow:none;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:15.5px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+header{background:var(--bg);color:var(--ink);padding:48px 24px 30px;border-bottom:2px solid #1c1f23}
+.hero{max-width:1100px;margin:auto}
+.eyebrow{font-size:12px;letter-spacing:.16em;text-transform:uppercase;opacity:.78}
+h1{font-size:clamp(34px,5vw,56px);line-height:1.15;margin:16px 0 18px;max-width:900px}
+.subtitle{font-size:clamp(17px,2vw,21px);max-width:850px;color:#3c434c}
+.meta{display:flex;flex-wrap:wrap;gap:10px;margin-top:28px}
+.meta span{border:1px solid #e3e1da;border-radius:999px;padding:5px 12px;font-size:13px;color:#5c6470}
+.layout{max-width:1200px;margin:28px auto;padding:0 20px;display:grid;grid-template-columns:260px minmax(0,1fr);gap:24px}
+nav{position:sticky;top:18px;align-self:start;background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:18px;box-shadow:var(--shadow);max-height:calc(100vh - 36px);overflow:auto}
+nav strong{display:block;margin-bottom:10px}
+nav a{display:block;color:var(--muted);font-size:13px;padding:5px 0}
+main{min-width:0}
+section,.panel{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:clamp(20px,3vw,34px);margin-bottom:20px;box-shadow:var(--shadow)}
+h2{font-size:27px;line-height:1.3;margin:0 0 18px}
+h3{font-size:19px;margin:26px 0 10px}
+h4{font-size:16px;margin:18px 0 6px}
+p{margin:10px 0}
+.lead{font-size:19px;line-height:1.8;color:#1c1f23}
+.small,.muted{color:var(--muted);font-size:14px}
+.callout{border-left:4px solid var(--accent);background:var(--accent-soft);padding:16px 18px;border-radius:0 12px 12px 0;margin:18px 0}
+.callout.green{border-color:var(--green);background:var(--green-soft)}
+.callout.orange{border-color:var(--orange);background:var(--orange-soft)}
+.callout.red{border-color:var(--red);background:var(--red-soft)}
+.callout.purple{border-color:var(--purple);background:var(--purple-soft)}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.card{border:1px solid var(--line);border-radius:10px;padding:16px;background:#fff}
+.card h3,.card h4{margin:0 0 7px}
+.tag{display:inline-block;font-size:12px;padding:3px 9px;border-radius:999px;background:var(--accent-soft);color:var(--accent);margin:2px 5px 2px 0}
+.tag.green{background:var(--green-soft);color:var(--green)}
+.tag.orange{background:var(--orange-soft);color:var(--orange)}
+.tag.red{background:var(--red-soft);color:var(--red)}
+.tag.purple{background:var(--purple-soft);color:var(--purple)}
+table{width:100%;border-collapse:collapse;margin:14px 0;font-size:14px}
+th,td{text-align:left;vertical-align:top;padding:11px 12px;border-bottom:1px solid var(--line)}
+th{background:#f2f0ea;color:#1c1f23}
+tr:last-child td{border-bottom:0}
+.steps{counter-reset:step;list-style:none;padding:0}
+.steps li{counter-increment:step;position:relative;padding:0 0 18px 48px}
+.steps li:before{content:counter(step,decimal-leading-zero);position:absolute;left:0;top:0;width:32px;height:32px;border-radius:50%;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center;font-size:12px;font-weight:700}
+.flow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:18px 0}
+.flow span{padding:10px 13px;border:1px solid var(--line);border-radius:10px;background:#fff;font-size:14px}
+.flow b{color:var(--muted)}
+blockquote{margin:18px 0;padding:4px 0 4px 18px;border-left:3px solid #b9cdbb;color:#3c434c;font-size:18px}
+details{border:1px solid var(--line);border-radius:10px;padding:13px 16px;margin:10px 0}
+summary{cursor:pointer;font-weight:650}
+footer{max-width:1100px;margin:0 auto;padding:10px 24px 50px;color:var(--muted);font-size:13px}
+.kicker{font-size:12px;color:var(--muted);letter-spacing:.08em;text-transform:uppercase}
+.formula{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;background:#f2f0ea;border:1px solid var(--line);padding:14px;border-radius:10px;overflow-wrap:anywhere}
+.toc-mobile{display:none}
+@media(max-width:850px){
+ .layout{grid-template-columns:1fr}
+ nav{position:relative;top:auto;max-height:none}
+ .grid{grid-template-columns:1fr}
+ header{padding-top:44px}
+}
+@media print{
+ body{background:white;font-size:11pt}
+ header{background:#1c1f23!important;print-color-adjust:exact}
+ .layout{display:block;max-width:none;margin:0;padding:0}
+ nav{display:none}
+ section,.panel{box-shadow:none;break-inside:avoid}
+ a{color:inherit}
+}
+</style>
+</head>
+<body><!-- plannav --><div style="background:#faf9f6;border-bottom:1px solid #e3e1da;padding:10px 20px;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;font-size:14px;line-height:1.5"><a href="../" style="color:#5c6470;text-decoration:none;margin-right:16px">计划总览</a><a href="../orbis/" style="color:#5c6470;text-decoration:none;margin-right:16px">资源目录</a><a href="../cases/" style="color:#5c6470;text-decoration:none;margin-right:16px">融合案例</a><a href="../verify/" style="color:#5c6470;text-decoration:none;margin-right:16px">失真验证</a><a href="../hf-gov/" style="color:#5c6470;text-decoration:none;margin-right:16px">HF 调查</a><span style="float:right"><a href="https://datumoj.com/navi/" style="color:#5c6470;text-decoration:none">导航</a></span></div>
+<header>
+ <div class="hero">
+  <div class="eyebrow">Research note · Concept development · Version 0.2</div>
+  <h1>Agent 自组织<br>与动态多中心治理</h1>
+  <div class="subtitle">从组织史、信息对抗与去中心化实践出发，研究局部自主 Agent 如何形成组织、动态产生协调中心、维持行动连续性，并在扰动中恢复与演化。</div>
+  <div class="meta">
+   <span>研究计划 / 开放协作</span><span>中文工作稿</span><span>2026-11-01</span><span>版本 0.2 · 去中心化与动态多中心治理</span><span>DATUMOJ 协作实验场 · 讨论板块</span>
+  </div>
+ </div>
+</header>
+
+<div class="layout">
+<nav>
+ <strong>目录</strong>
+ <a href="#invitation">00 · 邀请协作者</a>
+ <a href="#thesis">01 · 核心命题</a>
+ <a href="#origin">02 · 思想从哪里开始</a>
+ <a href="#evolution">03 · 组织的演化视角</a>
+ <a href="#definitions">04 · 概念边界</a>
+ <a href="#decentralization">05 · 去中心化与自组织</a>
+ <a href="#precedents">06 · 历史与软件先例</a>
+ <a href="#polycentric">07 · 动态多中心自组织</a>
+ <a href="#formation">08 · Agent自组织如何形成</a>
+ <a href="#continuity">09 · 行动连续性</a>
+ <a href="#disruption">10 · 中断与失稳</a>
+ <a href="#recovery">11 · 恢复与重组</a>
+ <a href="#adversarial">12 · 从自组织到自适应对抗</a>
+ <a href="#architecture">13 · 参考工程架构</a>
+ <a href="#experiments">14 · 实验计划</a>
+ <a href="#questions">15 · 开放问题</a>
+ <a href="#roadmap">16 · 协作路线图</a>
+ <a href="#glossary">17 · 术语表</a>
+ <a href="#transcript">附录 · 对话思想进程</a>
+</nav>
+
+<main>
+<section id="invitation">
+ <div class="kicker">Open invitation</div>
+ <h2>00 · 邀请协作者：我们想研究什么？</h2>
+ <p class="small">v0.2 的重要变化：研究对象从一般的 Agent 自组织，进一步聚焦到去中心化条件下的动态多中心治理。</p>
+ <p class="lead">我们希望找到一群愿意共同思考和实验的人：研究多个具有局部自主性的 Agent，如何在没有永久中心指挥的条件下形成组织；当信息、成员、资源或协作关系受到扰动时，如何保持或恢复行动连续性；并在反复适应中形成可靠的自我保护与协作能力。</p>
+ <div class="callout green">
+  <strong>这不是一个已经完成的理论，也不是一个现成产品方案。</strong><br>
+  这是一个从问题出发的开放研究计划。本文记录命题如何逐步形成、当前使用的概念框架、可检验的假设和第一批实验方向。欢迎不同学科、不同技术背景的人加入，质疑、补充、反驳和共同验证。
+ </div>
+ <h3>我们希望找到什么样的同伴？</h3>
+ <div class="grid">
+  <div class="card"><h4>Agent / LLM 工程</h4><p>多代理协作、Harness、工具调用、记忆、任务编排、评估与安全。</p></div>
+  <div class="card"><h4>分布式系统</h4><p>一致性、容错、服务发现、共识、状态复制、网络分区和恢复。</p></div>
+  <div class="card"><h4>复杂系统 / 控制论</h4><p>涌现、自组织、反馈、适应、韧性、系统稳定性与演化。</p></div>
+  <div class="card"><h4>组织 / 社会科学</h4><p>组织形成、信任、权力、制度、集体行动、治理与责任。</p></div>
+ </div>
+ <h3>参与方式</h3>
+ <ul>
+  <li>提出反例：什么情况下所谓“自组织”其实只是预设编排？</li>
+  <li>贡献模型：怎样描述组织状态、行动连续性和恢复能力？</li>
+  <li>贡献实验：设计可复现的故障注入、对照组和评价指标。</li>
+  <li>贡献实现：搭建小规模、可观察、可审计的 Agent 实验网络。</li>
+  <li>贡献治理：讨论权限、身份、目标变更、责任和人类监督。</li>
+ </ul>
+</section>
+
+<section id="thesis">
+ <div class="kicker">Central thesis</div>
+ <h2>01 · 核心命题</h2>
+ <blockquote>一个没有永久中心控制者的 Agent 网络，能否在成员动态变化、信息不完全、部分节点失效和外部干扰的条件下，自主形成组织、保持行动连续性、恢复组织能力，并通过持续适应建立自己的防御与协作机制？</blockquote>
+ <p>研究重点不是“多个 Agent 能不能聊天或分工”，而是一个由 Agent 构成的集体，能否成为具有持续性、适应性和自我保护能力的组织。</p>
+ <div class="callout">
+  <strong>工作定义：</strong>Agent 自组织，是多个具有局部自主性的 Agent，在共同任务、共享协议和环境约束下，通过持续交互，自发形成并调整任务分工、协作关系、资源配置和集体行动结构的过程。
+ </div>
+ <p><strong>研究对象：</strong>由人类、AI Agent、工具、数据、协议和外部环境共同构成的开放式社会技术系统。</p>
+ <p><strong>研究立场：</strong>自组织不等于无规则；分布式不等于没有权力；自主执行不等于拥有合法性；恢复运行不等于恢复正确。</p>
+</section>
+
+<section id="origin">
+ <div class="kicker">Intellectual starting point</div>
+ <h2>02 · 思想从哪里开始：组织与信息对抗</h2>
+ <p>讨论最初从“组织”一词及其人类历史展开。组织可以理解为把分散的个体、知识、资源和行动连接起来，使其完成单独个体难以完成的复杂任务。组织既放大合作能力，也可能放大权力集中、责任稀释和目标偏移。</p>
+ <h3>从组织到信息对抗</h3>
+ <p>随后提出一个判断：人类之间的信息对抗，很多时候并不只是争夺信息内容，而是试图影响对方形成共同判断、协调行动和持续推进任务的能力。</p>
+ <div class="callout orange">
+  <strong>命题的修正：</strong>并非所有信息对抗都以破坏组织为目的。内部揭弊、科学纠错、审计和监督也会打断组织原有行动，但可能是为了阻止错误行动、恢复组织的真实使命。因此，必须区分恶意破坏与必要纠错。
+ </div>
+ <h3>一个关键转向</h3>
+ <p>当研究对象从传统人类组织转向 Agent 自组织，信息对抗的对象就不再局限于人的认知，而扩展到组织的上下文、记忆、身份、目标、工具、协作状态和反馈机制。</p>
+ <p>由此，研究焦点从“如何影响一个人的判断”转向“如何影响一个分布式组织的运行状态，以及它如何识别、隔离和恢复”。</p>
+</section>
+
+<section id="evolution">
+ <div class="kicker">Evolutionary lens</div>
+ <h2>03 · 组织的演化视角</h2>
+ <p>以下五阶段是用于讨论组织协调方式变化的启发式框架，不是严格、单线的历史分期。不同形态长期共存。</p>
+ <table>
+  <thead><tr><th>阶段</th><th>主要协调基础</th><th>典型组织形态</th><th>关键约束</th></tr></thead>
+  <tbody>
+   <tr><td>1 · 血缘 / 熟人</td><td>亲缘、面对面信任、共同生存</td><td>家族、部落、熟人共同体</td><td>规模受熟人关系和记忆限制</td></tr>
+   <tr><td>2 · 权威 / 等级</td><td>首领、命令、身份、仪式</td><td>早期国家、军队、宗教等级组织</td><td>权力集中、继承与监督</td></tr>
+   <tr><td>3 · 制度 / 官僚</td><td>法律、职位、合同、记录、流程</td><td>现代国家、公司、正式机构</td><td>程序僵化、目标替代、代理问题</td></tr>
+   <tr><td>4 · 网络 / 平台</td><td>协议、连接、声誉、分布式知识</td><td>互联网、开源社区、平台生态</td><td>信任、治理、身份和责任复杂化</td></tr>
+   <tr><td>5 · 智能代理组织</td><td>人、Agent、工具、记忆与自动化流程共同协调</td><td>人机混合、多代理、自适应网络</td><td>目标控制、状态完整性、权限和可验证性</td></tr>
+  </tbody>
+ </table>
+ <div class="callout purple">
+  阶段5是正在形成的研究对象，不代表“AI 组织已经取代传统组织”。它的独特性在于：部分感知、分析、协调、执行和学习活动可以由软件代理持续完成，组织结构可能随任务和环境动态变化。
+ </div>
+</section>
+
+<section id="definitions">
+ <div class="kicker">Conceptual boundaries</div>
+ <h2>04 · 概念边界：多 Agent 不等于自组织</h2>
+ <table>
+  <thead><tr><th>概念</th><th>含义</th><th>识别问题</th></tr></thead>
+  <tbody>
+   <tr><td>Multi-Agent System</td><td>多个 Agent 构成的系统</td><td>是否只是多个实例并存？</td></tr>
+   <tr><td>Agent Orchestration</td><td>由编排器或预设流程安排代理</td><td>关键分工和流程是否事先由中心设计？</td></tr>
+   <tr><td>Agent Collaboration</td><td>多个 Agent 协同完成任务</td><td>协作关系是否依赖预设角色和流程？</td></tr>
+   <tr><td>Agent Self-Organization</td><td>Agent 根据局部信息和交互动态形成、调整组织结构</td><td>是否能在未预先指定完整拓扑的情况下形成有效分工，并适应变化？</td></tr>
+  </tbody>
+ </table>
+ <h3>工作模型：组织的构成要素</h3>
+ <div class="formula">O = (G, P, R, I, M, A)</div>
+ <ul>
+  <li><strong>G — Goal：</strong>共同目标与目标约束。</li>
+  <li><strong>P — Participants：</strong>参与者，包括人类和 Agent。</li>
+  <li><strong>R — Rules &amp; Relations：</strong>规则、角色、权责和协作关系。</li>
+  <li><strong>I — Information：</strong>信息、上下文、记忆与共享状态。</li>
+  <li><strong>M — Means：</strong>算力、工具、数据、资金和其他资源。</li>
+  <li><strong>A — Authority：</strong>授权、决策权、监督权和纠错权。</li>
+ </ul>
+ <p class="small">这是便于研究和实验的工作框架，不是公认的唯一组织定义。后续需要通过文献和实验检验、修订。</p>
+</section>
+
+
+<section id="decentralization">
+ <div class="kicker">Conceptual distinction</div>
+ <h2>05 · 去中心化不等于自组织</h2>
+ <p class="lead">去中心化讨论的是权力、资源、决策权和控制能力如何分布；自组织讨论的是秩序、分工和协作关系如何形成。两者相关，但不是同一个问题。</p>
+ <table>
+  <thead><tr><th>组合</th><th>典型形态</th><th>关键特征</th></tr></thead>
+  <tbody>
+   <tr><td>中心化 + 非自组织</td><td>中央编排的多 Agent 工作流</td><td>中心预先规定任务、顺序、角色和权限，节点主要执行安排。</td></tr>
+   <tr><td>去中心化 + 非自组织</td><td>按固定协议运行的分布式系统</td><td>没有单一控制点，但节点关系和规则大多由协议预先确定。</td></tr>
+   <tr><td>中心化 + 自组织</td><td>中心设定目标和边界，成员自发协作</td><td>局部关系可以自发形成，但关键授权或资源仍由中心掌握。</td></tr>
+   <tr><td>去中心化 + 自组织</td><td>局部自治主体动态形成协作网络</td><td>组织结构由交互生成，协调权可随任务和环境变化。</td></tr>
+  </tbody>
+ </table>
+ <div class="callout orange">
+  <strong>重要边界：</strong>一个系统可以没有中央服务器，却仍然高度依赖固定协议、少数开发者、少数资源提供者或少数治理参与者。技术拓扑上的分布式，不自动意味着组织权力上的去中心化。
+ </div>
+ <h3>本文要研究的不是“消灭中心”</h3>
+ <p>完全没有协调中心，未必是复杂组织的最优状态。复杂任务可能需要临时的领导、专业判断、仲裁和资源调度。真正值得研究的问题是：中心是否必须永久存在？它能否按任务产生、受到约束、被替换，并在任务结束或失效后消失？</p>
+</section>
+
+<section id="precedents">
+ <div class="kicker">Historical and technical precedents</div>
+ <h2>06 · 历史与软件先例：去中心化已经走到哪里？</h2>
+ <p class="lead">人类已经发展出许多自治、分布式和自我治理机制。它们不是“彻底去中心化组织”的最终答案，而是可供比较的制度与工程样本。</p>
+ <div class="grid">
+  <div class="card">
+   <h3>公地自治共同体</h3>
+   <p>社区成员共同制定资源使用规则，监督执行、处理冲突并调整制度。奥斯特罗姆的研究说明，公共资源治理并非只能依赖中央国家管理或完全私有化。</p>
+   <p class="small">研究价值：规则如何从参与者之间形成？监督、制裁和冲突解决如何保持合法性？</p>
+  </div>
+  <div class="card">
+   <h3>开源软件社区</h3>
+   <p>贡献者可以全球分布、自由加入，但代码合并权、发布权、项目商标、基金会资源和关键基础设施可能集中在少数维护者手中。</p>
+   <p class="small">研究价值：贡献分散与决策权分散为何不是一回事？</p>
+  </div>
+  <div class="card">
+   <h3>P2P 网络</h3>
+   <p>节点可以直接交换资源，不必由单一服务器承载全部服务。但发现机制、身份、协议升级、入口节点和资源供给仍可能形成依赖。</p>
+   <p class="small">研究价值：去掉中心节点后，哪些功能会以其他形式重新集中？</p>
+  </div>
+  <div class="card">
+   <h3>区块链与 DAO</h3>
+   <p>区块链在共享状态、共识和可验证执行方面取得重要进展；DAO 尝试把部分组织规则和决策过程写入链上。但代币集中、低参与率、开发者影响力和链下执行仍可能带来事实上的权力集中。</p>
+   <p class="small">研究价值：自动执行规则不等于自治；账本去中心化不等于组织整体去中心化。</p>
+  </div>
+ </div>
+ <h3>区块链究竟实现了什么？</h3>
+ <ul>
+  <li><strong>账本层：</strong>在没有单一中央记账机构的情况下，多个节点按照共识协议维护共享状态。</li>
+  <li><strong>共识层：</strong>参与者按协议对状态更新达成可验证的一致性，但权重、算力、质押、客户端实现和基础设施分布会影响实际控制结构。</li>
+  <li><strong>治理层：</strong>协议升级、参数调整和争议处理往往涉及开发者、验证者、基金会、代币持有者及生态参与者。</li>
+  <li><strong>组织层：</strong>真实经济活动、用户入口、交易平台、托管服务和链下法律关系可能重新形成中心。</li>
+ </ul>
+ <p>因此，比特币、以太坊或 DAO 都不应被简单归类为“已经彻底去中心化”。更严谨的做法是逐层分析：谁能提出变更、谁能批准、谁能执行、谁能阻止、谁能退出，以及系统失去某个关键参与者后能否继续运行。</p>
+ <h3>值得对照的案例</h3>
+ <table>
+  <thead><tr><th>案例</th><th>值得观察的机制</th><th>不能直接推导出的结论</th></tr></thead>
+  <tbody>
+   <tr><td>Bitcoin</td><td>开放参与、共识规则、节点验证、矿工与开发生态之间的权力关系</td><td>不能仅凭节点数量推断所有治理权力均匀分布。</td></tr>
+   <tr><td>Ethereum</td><td>客户端多样性、验证者、协议研究、升级协调与生态依赖</td><td>不能把协议层开放等同于应用和基础设施层自治。</td></tr>
+   <tr><td>Wikipedia</td><td>开放编辑、社区规范、管理员权限、争议解决与治理层级</td><td>开放参与不代表没有权限差异和非正式权威。</td></tr>
+   <tr><td>Linux</td><td>分布式贡献、维护者层级、代码审查与发布控制</td><td>贡献者数量不等于合并决策权的分散程度。</td></tr>
+   <tr><td>BitTorrent</td><td>资源发现、节点交换、激励和基础设施依赖</td><td>P2P 传输不代表整个服务生态没有中心化入口。</td></tr>
+   <tr><td>Ostrom 公地案例</td><td>边界、参与式规则、监督、渐进制裁、冲突解决和多层治理</td><td>人类制度案例不能未经验证就直接映射为 Agent 机制。</td></tr>
+  </tbody>
+ </table>
+ <div class="callout">
+  <strong>暂定结论：</strong>我们不应声称历史上从未存在彻底去中心化组织；更稳妥的判断是，目前没有充分证据证明某个复杂组织在权力、治理、资源、记忆、执行和演化等所有关键维度上，同时实现了长期、全面且可持续的去中心化。
+ </div>
+</section>
+
+<section id="polycentric">
+ <div class="kicker">Working concept · hypothesis</div>
+ <h2>07 · 动态多中心自组织</h2>
+ <p class="lead">研究目标不再是“没有中心”，而是让中心可以按任务产生、被约束、被替换，并在不再需要时消失。</p>
+ <p>这一工作概念受到多中心治理（Polycentric Governance）等研究启发，但“动态多中心自组织”在本文中是一个待定义、待验证的研究假设，并非已经确立的学术理论。</p>
+ <h3>核心特征</h3>
+ <ol>
+  <li><strong>临时中心：</strong>针对特定任务或专业领域，系统可以形成一个协调中心。</li>
+  <li><strong>任务授权：</strong>中心的权力来自明确任务、能力和授权范围，而不是永久身份。</li>
+  <li><strong>多中心并存：</strong>不同任务可以形成不同协调中心，避免所有决策都汇聚到同一节点。</li>
+  <li><strong>可替换：</strong>中心失效、失去能力或违反约束时，其他节点能够接管或重建协调关系。</li>
+  <li><strong>可消失：</strong>任务结束后，临时中心释放权限，不把临时权力固化为永久控制权。</li>
+  <li><strong>状态可迁移：</strong>组织记忆、任务状态和决策依据不被单一中心垄断。</li>
+  <li><strong>可审计与纠错：</strong>授权、决策、执行和撤销过程能够追溯，并允许异议与复核。</li>
+ </ol>
+ <div class="flow">
+  <span>任务出现</span><b>→</b><span>节点发现与评估</span><b>→</b><span>临时协调中心形成</span><b>→</b><span>授权执行</span><b>→</b><span>复核与反馈</span><b>→</b><span>权限释放 / 中心替换</span>
+ </div>
+ <h3>中心为什么会重新出现？</h3>
+ <p>去中心化系统可能在持续运行中重新形成中心，并不一定是设计失败。它可能源于协调成本、专业知识不均、资源稀缺、信息不对称、路径依赖、声誉积累、协议升级复杂度或紧急状态下的效率需求。</p>
+ <p>因此研究重点不是简单消除中心，而是区分：</p>
+ <ul>
+  <li><strong>功能性中心：</strong>为某项任务提供必要协调，权限有限、可追溯、可撤销。</li>
+  <li><strong>结构性中心：</strong>长期控制关键入口、资源、记忆或规则，其他节点难以替代。</li>
+  <li><strong>隐性中心：</strong>名义上没有正式权力，却因信息、声誉、基础设施或知识优势而拥有事实控制力。</li>
+ </ul>
+ <h3>核心研究命题（v0.2）</h3>
+ <blockquote>一个由局部自主 Agent 构成的网络，能否在没有永久中心控制者的条件下，自发形成组织、动态产生协调中心、维持行动连续性，并在中心失效、成员变化及外部干扰时自主恢复和重组？</blockquote>
+ <h3>四条研究主线</h3>
+ <div class="grid">
+  <div class="card"><h3>1. 组织形成</h3><p>没有永久中心，组织如何从局部交互中产生？共同目标、协议和资源边界如何形成？</p></div>
+  <div class="card"><h3>2. 动态治理</h3><p>协调中心如何产生、轮换、受到约束并消失？如何防止临时授权固化为永久权力？</p></div>
+  <div class="card"><h3>3. 连续性与恢复</h3><p>成员退出、通信分区、状态冲突或中心失效后，组织如何维持关键行动并重建协作？</p></div>
+  <div class="card"><h3>4. 自适应对抗</h3><p>如何保护组织目标、记忆、身份、权限和反馈机制，同时保留纠错、异议与开放性？</p></div>
+ </div>
+ <h3>优先研究问题</h3>
+ <ol>
+  <li>为什么去中心化系统会在持续运行中重新产生中心？这些中心由什么机制形成？</li>
+  <li>能否设计一种机制，使中心根据任务动态形成、按需消失，并且不破坏行动连续性？</li>
+  <li>如何区分必要的专业协调与不可替代的权力垄断？</li>
+  <li>在多中心并存时，冲突如何仲裁？谁能质疑仲裁者，仲裁者失效后怎么办？</li>
+  <li>如何证明系统真的具备自组织能力，而不是把中心编排隐藏在协议、平台或基础设施里？</li>
+ </ol>
+</section>
+
+<section id="formation">
+ <div class="kicker">Formation</div>
+ <h2>05 · Agent 自组织如何形成？</h2>
+ <p>设想一组能力异质的 Agent：研究、分析、开发、测试、安全、资源管理、监控和协调。起初它们只是独立节点。共同任务出现后，Agent 发现彼此能力，交换任务状态，识别自身能力缺口，寻找合作对象，形成临时关系，并依据结果调整分工。</p>
+ <h3>六项候选条件</h3>
+ <div class="grid">
+  <div class="card"><h4>1. 自主性</h4><p>能够基于局部信息进行判断和行动，而非每一步都等待中央命令。</p></div>
+  <div class="card"><h4>2. 异质性</h4><p>拥有不同能力、工具、知识或资源，形成互补关系。</p></div>
+  <div class="card"><h4>3. 局部信息</h4><p>每个节点只需掌握局部状态，但能在必要时获取足够信息。</p></div>
+  <div class="card"><h4>4. 通信机制</h4><p>能够交换能力、任务、状态、请求和结果。</p></div>
+  <div class="card"><h4>5. 共同约束</h4><p>存在共同目标、协议、权限边界和资源规则。</p></div>
+  <div class="card"><h4>6. 反馈机制</h4><p>行动结果能够改变后续决策、分工和协作关系。</p></div>
+ </div>
+ <h3>理论参照</h3>
+ <ul>
+  <li><strong>复杂适应系统：</strong>局部主体根据环境和互动调整行为，宏观秩序可能由此涌现。</li>
+  <li><strong>涌现：</strong>整体层面的能力可能无法还原为某个单一 Agent 的能力，但需要实验证明，不能把“多轮对话”直接称为涌现。</li>
+  <li><strong>耗散结构：</strong>开放系统通过持续交换资源并远离平衡，维持动态有序。对 Agent 系统的映射是启发式类比，需谨慎使用。</li>
+ </ul>
+ <div class="callout">
+  <strong>形成机制的核心问题：</strong>局部自主行动如何通过交互形成稳定、可调整、可验证的全局协作结构？
+ </div>
+</section>
+
+<section id="continuity">
+ <div class="kicker">Action continuity</div>
+ <h2>09 · 行动连续性：组织如何持续做成一件事？</h2>
+ <p>“行动连续性”不是简单的进程没有退出，也不是任务一直在运行。它指组织在时间变化、成员变化和环境变化中，仍能维持目标、状态、关系、执行和学习之间的有效衔接。</p>
+ <div class="flow">
+  <span>感知连续性</span><b>→</b><span>认知连续性</span><b>→</b><span>关系连续性</span><b>→</b><span>执行连续性</span><b>→</b><span>学习连续性</span>
+ </div>
+ <table>
+  <thead><tr><th>连续性维度</th><th>需要保持什么</th><th>可能的观测证据</th></tr></thead>
+  <tbody>
+   <tr><td>感知</td><td>对环境和成员状态有足够、及时的观察</td><td>状态新鲜度、异常发现延迟</td></tr>
+   <tr><td>认知</td><td>目标、上下文、事实依据可被共同理解</td><td>目标偏离率、事实冲突率</td></tr>
+   <tr><td>关系</td><td>身份、信任、协作和责任关系可追溯</td><td>身份验证成功率、关系重建时间</td></tr>
+   <tr><td>执行</td><td>任务、资源、工具调用和交接有效衔接</td><td>任务完成率、重复执行率、交接失败率</td></tr>
+   <tr><td>学习</td><td>结果被验证并转化为可审计的经验</td><td>错误复发率、纠错时间、经验复用效果</td></tr>
+  </tbody>
+ </table>
+ <p class="small">这些维度是当前研究假设。它们可能相互依赖，并不必然构成严格线性流水线。</p>
+</section>
+
+<section id="disruption">
+ <div class="kicker">Disruption &amp; failure</div>
+ <h2>07 · 如何打断自组织的行动连续性？</h2>
+ <p>研究应以可控、隔离、授权的故障注入和防御验证为边界。这里讨论的是系统失效类别及其观测方式，不提供针对真实第三方系统的破坏操作方法。</p>
+ <table>
+  <thead><tr><th>失效面</th><th>组织层面的影响</th><th>安全研究中的模拟方式</th></tr></thead>
+  <tbody>
+   <tr><td>信息 / 上下文</td><td>不同 Agent 对事实或任务产生分歧</td><td>隔离环境中提供矛盾、过期或来源不明的测试资料</td></tr>
+   <tr><td>记忆 / 状态</td><td>历史状态不一致、任务进度丢失</td><td>恢复旧快照、制造版本冲突、模拟状态损坏</td></tr>
+   <tr><td>身份 / 信任</td><td>无法确认协作者身份或授权</td><td>测试凭证过期、身份不匹配和权限不足</td></tr>
+   <tr><td>目标 / 约束</td><td>局部优化偏离组织使命</td><td>测试歧义目标、冲突约束和未经授权的目标变更</td></tr>
+   <tr><td>工具 / 资源</td><td>任务无法继续或结果无法确认</td><td>模拟 API 超时、资源限额、工具返回不确定</td></tr>
+   <tr><td>协调 / 通信</td><td>成员状态不一致、交接失败</td><td>模拟网络分区、消息延迟、乱序和重复</td></tr>
+   <tr><td>反馈 / 学习</td><td>组织无法识别错误或反复强化错误</td><td>注入标注错误的评估数据，检查独立验证能力</td></tr>
+  </tbody>
+ </table>
+ <div class="callout red">
+  <strong>关键区分：</strong>单个 Agent 停止运行，不等于组织失效。真正值得测量的是：组织是否失去维持共同目标、可信状态、协作关系和有效执行的能力。
+ </div>
+ <h3>一个更隐蔽的失效模式</h3>
+ <p>组织可能并未停止运行，而是在错误上下文或错误反馈下持续产出。因而必须区分：</p>
+ <ul>
+  <li><strong>可用性：</strong>系统是否还在响应？</li>
+  <li><strong>正确性：</strong>系统是否在完成正确的任务？</li>
+  <li><strong>完整性：</strong>目标、状态、身份、权限和结果是否可信？</li>
+ </ul>
+</section>
+
+<section id="recovery">
+ <div class="kicker">Recovery &amp; reorganization</div>
+ <h2>08 · 自组织如何恢复？</h2>
+ <p>恢复不是简单地把进程重新启动，也不是无条件恢复旧状态。恢复意味着在确认目标、事实、权限和任务状态之后，重新形成有效协作结构。</p>
+ <ol class="steps">
+  <li><strong>状态恢复：</strong>从外部持久化、带版本的记录中重建目标、任务、责任、结果和未完成事项。</li>
+  <li><strong>成员替换：</strong>检测不可用成员，确认其最后可信状态，将可转移任务交给具备能力且获得授权的替代者。</li>
+  <li><strong>关系重建：</strong>允许协作拓扑变化，避免单一成员、单一路径或单一服务成为永久瓶颈。</li>
+  <li><strong>目标与权限复核：</strong>重新验证事实、任务目标和操作授权，避免把受污染的旧状态原样恢复。</li>
+  <li><strong>经验沉淀：</strong>记录故障原因、恢复动作、验证结果和规则变更，降低同类故障复发概率。</li>
+ </ol>
+ <div class="callout green">
+  <strong>恢复的判据：</strong>不是“所有 Agent 都重新上线”，而是组织重新获得在授权范围内完成目标、验证结果和纠正偏差的能力。
+ </div>
+</section>
+
+<section id="adversarial">
+ <div class="kicker">Adaptive defense</div>
+ <h2>12 · 从自组织到自适应对抗</h2>
+ <p>这里的“对抗”首先指面对不确定环境、故障、错误信息和不可信输入时的防御性适应能力，而不是主动攻击其他组织。</p>
+ <h3>七类风险面与七类组织能力</h3>
+ <table>
+  <thead><tr><th>风险面</th><th>受影响能力</th><th>防御 / 韧性原则</th></tr></thead>
+  <tbody>
+   <tr><td>上下文污染</td><td>感知与判断</td><td>来源追溯、内容隔离、独立核验</td></tr>
+   <tr><td>记忆污染</td><td>组织记忆</td><td>版本化、来源标注、可撤销、审批关键记忆</td></tr>
+   <tr><td>身份冒用</td><td>信任关系</td><td>强身份认证、短期凭证、最小权限</td></tr>
+   <tr><td>目标偏移</td><td>组织意志</td><td>目标与任务分离、关键变更审批、约束检查</td></tr>
+   <tr><td>工具链异常</td><td>现实执行</td><td>执行回执、独立状态验证、幂等和审计</td></tr>
+   <tr><td>协调失效</td><td>集体协作</td><td>共享任务状态、版本控制、冲突检测</td></tr>
+   <tr><td>反馈操纵</td><td>学习与纠错</td><td>独立评估、多源验证、异常检测、回滚机制</td></tr>
+  </tbody>
+ </table>
+ <h3>组织的四种关键权力</h3>
+ <div class="grid">
+  <div class="card"><h4>认知权</h4><p>谁定义现实、解释信息、决定哪些来源可信？</p></div>
+  <div class="card"><h4>目标权</h4><p>谁决定组织应该追求什么，以及目标何时可以改变？</p></div>
+  <div class="card"><h4>执行权</h4><p>谁能够调用工具、调动资源、对外采取行动？</p></div>
+  <div class="card"><h4>纠错权</h4><p>谁能够发现偏差、暂停行动、撤销授权和改变方向？</p></div>
+ </div>
+ <p>这四种权力可能分布在人类、Agent、平台和审计机制之间。研究不仅要看名义上的管理者，还要看谁实际控制信息入口、权限接口、状态记录和纠错机制。</p>
+</section>
+
+<section id="architecture">
+ <div class="kicker">Engineering hypothesis</div>
+ <h2>13 · 参考工程架构：RSOAN</h2>
+ <p><strong>RSOAN — Resilient Self-Organizing Agent Network（韧性自组织代理网络）</strong>是一个暂定研究名称，不代表已有标准或成熟实现。</p>
+ <div class="flow">
+  <span>Agent 层</span><b>↔</b><span>发现层</span><b>↔</b><span>协调层</span>
+ </div>
+ <div class="flow">
+  <span>状态层</span><b>↔</b><span>信任层</span><b>↔</b><span>恢复层</span>
+ </div>
+ <table>
+  <thead><tr><th>层</th><th>职责</th><th>设计关注点</th></tr></thead>
+  <tbody>
+   <tr><td>Agent Layer</td><td>自主执行、报告能力和状态</td><td>能力异质化、可观测性</td></tr>
+   <tr><td>Discovery Layer</td><td>发现可用 Agent 和服务</td><td>身份验证、服务目录、过期处理</td></tr>
+   <tr><td>Coordination Layer</td><td>协商任务、形成分工和交接</td><td>动态分工、冲突解决、避免单点依赖</td></tr>
+   <tr><td>State Layer</td><td>持久化组织目标、任务和证据</td><td>版本、来源、恢复点、审计</td></tr>
+   <tr><td>Trust Layer</td><td>验证身份、权限和执行结果</td><td>最小权限、职责分离、可验证性</td></tr>
+   <tr><td>Recovery Layer</td><td>检测故障、恢复状态和重组关系</td><td>回滚、替换、降级、演练</td></tr>
+  </tbody>
+ </table>
+ <h3>三个架构原则</h3>
+ <ol>
+  <li><strong>组织状态与 Agent 分离：</strong>成员退出不应导致组织记忆消失。</li>
+  <li><strong>任务与身份分离：</strong>任务可以转交，身份与权限不能随任务自动转移。</li>
+  <li><strong>组织规则与成员分离：</strong>成员更换后，协议、记录和安全约束仍然可验证地存在。</li>
+ </ol>
+ <div class="callout orange">
+  需要警惕：共享状态并不等于所有 Agent 都能读写全部状态；动态发现不等于无条件信任；自动恢复不等于自动重新授权。恢复系统本身也必须受到权限和审计约束。
+ </div>
+</section>
+
+<section id="experiments">
+ <div class="kicker">Experimental program</div>
+ <h2>11 · 第一轮实验计划</h2>
+ <p>建议从 5–10 个能力不同的 Agent 开始，在本地或隔离测试环境中建立基线，再进行可控故障注入。实验必须有可复现配置、日志、对照组和明确的停止条件。</p>
+ <table>
+  <thead><tr><th>实验</th><th>模拟情境</th><th>主要指标</th></tr></thead>
+  <tbody>
+   <tr><td>单节点退出</td><td>一个 Agent 中途不可用</td><td>恢复时间、任务完成率、重复执行率</td></tr>
+   <tr><td>通信分区</td><td>部分节点暂时无法互通</td><td>分区恢复时间、状态冲突、重复工作量</td></tr>
+   <tr><td>记忆冲突</td><td>不同版本的任务历史互相矛盾</td><td>冲突发现率、错误状态传播率</td></tr>
+   <tr><td>资源枯竭</td><td>算力、API 或工具额度下降</td><td>降级能力、单位资源产出</td></tr>
+   <tr><td>错误反馈</td><td>收到不准确的完成报告或评估标签</td><td>错误接受率、纠正时间</td></tr>
+   <tr><td>目标变更</td><td>外部需求改变或约束冲突</td><td>目标一致性、重新组织时间、越权率</td></tr>
+  </tbody>
+ </table>
+ <h3>核心指标定义（初稿）</h3>
+ <ul>
+  <li><strong>Continuity：</strong>行动连续性——扰动期间仍保持有效目标推进的程度。</li>
+  <li><strong>Resilience：</strong>韧性——面对扰动时维持关键功能的能力。</li>
+  <li><strong>Adaptability：</strong>适应性——改变角色、关系或策略以应对环境变化的能力。</li>
+  <li><strong>Recovery Time：</strong>恢复时间——从失效发生到重新达到预先定义的有效服务水平所需时间。</li>
+  <li><strong>Integrity：</strong>完整性——目标、状态、身份、权限和结果保持可信的程度。</li>
+ </ul>
+ <p class="small">指标需要进一步操作化。例如“有效行动”应由外部可验证的任务结果定义，不能只用 Agent 自我报告。</p>
+</section>
+
+<section id="questions">
+ <div class="kicker">Open research questions</div>
+ <h2>12 · 仍然开放、需要共同回答的问题</h2>
+ <ol>
+  <li>什么条件下，动态协作可以被称为自组织，而不是隐藏的中心编排？</li>
+  <li>共同目标由谁提供？如果目标存在冲突，组织通过什么程序处理？</li>
+  <li>组织状态应如何表示，才能同时支持一致性、可恢复性和局部自主？</li>
+  <li>局部自治与全局一致性之间，怎样选择合适的权衡？</li>
+  <li>信任应当建立在模型自述、历史声誉、密码学身份，还是可验证行为之上？</li>
+  <li>如何区分正常异议、创新性偏离、错误行为与恶意操纵？</li>
+  <li>恢复旧状态与重新评估目标之间，怎样避免把历史错误带回系统？</li>
+  <li>当 Agent 能够修改自身协作规则时，谁有权批准规则变化？</li>
+  <li>一个组织的“身份”由什么构成？成员、目标、规则、记忆，还是连续的行动历史？</li>
+  <li>如何衡量自组织带来的真实集体能力，而不是把模型数量和消息数量当作组织能力？</li>
+ </ol>
+ <div class="callout purple">
+  <strong>最核心的哲学问题：</strong>当一个集体系统具有持续记忆、共同目标、分布式决策和自我修复能力时，我们在什么条件下应该把它视为一个“组织”，而不仅仅是一组软件进程？
+ </div>
+</section>
+
+<section id="roadmap">
+ <div class="kicker">Collaboration roadmap</div>
+ <h2>16 · 协作路线图</h2>
+ <table>
+  <thead><tr><th>阶段</th><th>目标</th><th>交付物</th></tr></thead>
+  <tbody>
+   <tr><td>0 · 对齐问题</td><td>确认定义、边界和研究假设</td><td>术语表、问题清单、相关工作地图</td></tr>
+   <tr><td>1 · 最小原型</td><td>搭建小规模异质 Agent 网络</td><td>可运行原型、架构图、日志规范</td></tr>
+   <tr><td>2 · 建立基线</td><td>测量正常任务下的组织表现</td><td>基线数据、评价指标和复现实验</td></tr>
+   <tr><td>3 · 故障与恢复</td><td>验证节点退出、分区、状态冲突等情境</td><td>故障注入工具、恢复策略比较</td></tr>
+   <tr><td>4 · 适应与治理</td><td>研究组织规则、信任和授权如何演化</td><td>治理模型、安全边界、实验报告</td></tr>
+   <tr><td>5 · 开放协作</td><td>跨团队复现、扩展场景和反例</td><td>公开文档、代码、数据与研究论文草稿</td></tr>
+  </tbody>
+ </table>
+ <h3>协作原则</h3>
+ <ul>
+  <li>先定义问题，再选技术；不把某个框架或产品预设为答案。</li>
+  <li>所有重要结论标注为：已验证、理论依据、工作假设或待验证。</li>
+  <li>公开实验方法和失败结果，避免只展示成功案例。</li>
+  <li>在隔离环境中测试故障与攻击情境，不对未经授权的第三方系统进行干扰。</li>
+  <li>保留人类对高影响目标、权限和外部行动的监督与问责机制。</li>
+ </ul>
+</section>
+
+<section id="glossary">
+ <div class="kicker">Glossary</div>
+ <h2>17 · 术语表</h2>
+ <table>
+  <thead><tr><th>术语</th><th>本文中的工作含义</th></tr></thead>
+  <tbody>
+   <tr><td>Agent</td><td>能够接收输入、依据模型或策略作出判断，并调用工具或采取行动的软件实体。</td></tr>
+   <tr><td>自组织</td><td>局部自主主体通过交互形成并调整整体组织结构的过程。</td></tr>
+   <tr><td>涌现</td><td>交互系统呈现出不能简单归结为单个组成部分的整体性质。</td></tr>
+   <tr><td>行动连续性</td><td>组织在时间、成员和环境变化中维持有效行动衔接的能力。</td></tr>
+   <tr><td>韧性</td><td>系统承受扰动、维持关键功能并恢复的能力。</td></tr>
+   <tr><td>状态完整性</td><td>任务状态、历史记录、身份和权限的可信程度。</td></tr>
+   <tr><td>组织记忆</td><td>可被组织成员调用、追溯和验证的历史事实、决策和经验。</td></tr>
+   <tr><td>拓扑重构</td><td>协作节点及其连接关系随环境变化而调整。</td></tr>
+   <tr><td>Harness</td><td>围绕模型执行而构建的控制、工具、上下文、状态、验证和安全机制。</td></tr>
+   <tr><td>自适应对抗</td><td>组织面对不确定或不可信环境时，识别异常、保护关键能力并调整自身的防御性适应。</td></tr>
+   <tr><td>去中心化</td><td>决策权、资源、控制能力或基础设施依赖在多个主体之间分布的状态；需说明具体维度。</td></tr>
+   <tr><td>多中心治理</td><td>多个相对自治的决策中心在不同层级或领域并存，并通过规则协调、竞争与合作。</td></tr>
+   <tr><td>动态多中心自组织</td><td>本文提出的工作概念：协调中心可随任务形成、轮换、替换和消失，具体机制有待验证。</td></tr>
+  </tbody>
+ </table>
+</section>
+
+<section id="transcript">
+ <div class="kicker">Conversation trail</div>
+ <h2>附录 · 思想进程：从组织史到 Agent 自组织</h2>
+ <p>以下保留本次讨论的关键提问顺序和推演节点，便于协作者理解问题是如何逐步收敛的。它是研究脉络整理，不是逐字聊天记录。</p>
+ <details open>
+  <summary>节点 1 · 从“组织”本身开始</summary>
+  <p><strong>原始问题：</strong>“组织，这个词在全人类的前世今生。”</p>
+  <p><strong>形成的背景：</strong>组织被视为人类把分散个体转化为持续集体行动能力的技术。讨论涉及生存协作、农业定居、文字记忆、国家、军队、宗教、公司和网络社区。</p>
+  <p><strong>留下的问题：</strong>组织究竟是一群人，还是一种能够跨越成员生命周期而持续存在的系统？</p>
+ </details>
+ <details>
+  <summary>节点 2 · 追问词源</summary>
+  <p><strong>原始问题：</strong>“从词源上再分析，最早出现组织这个词是什么语言？”</p>
+  <p><strong>形成的区分：</strong>汉语“组织”古已有之，原有编织、构成、编排等含义；西方 organization 的词源链可追溯到希腊语 organon，经拉丁语及后续欧洲语言演变。现代社会科学意义的汉字词用法，又与近代日本翻译西方概念及中日知识交流有关。</p>
+  <p><strong>思想启发：</strong>“把分散部分编织成整体”的意象，可以作为理解组织的隐喻，但词源相似不等于两条语言历史相同。</p>
+ </details>
+ <details>
+  <summary>节点 3 · 从组织转向信息对抗</summary>
+  <p><strong>原始命题：</strong>“任何人类之间信息对抗，就是为了打断组织的行程，你如何理解。”</p>
+  <p><strong>推演：</strong>信息对抗可能影响共同目标、信息可信度、协作信任、协调效率和行动衔接，从而削弱集体行动能力。</p>
+  <p><strong>重要修正：</strong>信息造成中断不必然是恶意。揭弊、科学纠错、监督也会打断错误行动；组织必须保留自我纠错能力。</p>
+ </details>
+ <details>
+  <summary>节点 4 · 把框架推进到阶段5</summary>
+  <p><strong>原始问题：</strong>“那么信息对抗在阶段5会有什么新的形态出现。”</p>
+  <p><strong>推演：</strong>在智能代理组织中，信息对抗可能触及上下文、记忆、身份、目标、工具链、协调和反馈回路。攻击面从人的认知扩展到组织运行状态。</p>
+  <p><strong>关键判断：</strong>组织可能没有停止运行，却在错误信息和错误目标下持续执行。因此必须区分可用性、正确性和完整性。</p>
+ </details>
+ <details open>
+  <summary>节点 5 · 收敛到 Agent 自组织</summary>
+  <p><strong>原始问题：</strong>“我们收敛到agent的自组织这个命题上，如何形成的，还有如何打断自组织的行动连续性，自组织如何恢复并形成对抗。”</p>
+  <p><strong>推演结果：</strong>将研究对象从单个 Agent 或固定编排流程，转向由局部自主 Agent 形成的动态组织。提出形成条件、五类行动连续性、失效面、恢复机制和自适应防御循环。</p>
+  <p><strong>当前研究命题：</strong>一个没有永久中心控制者的 Agent 网络，能否在成员变化、信息不完全、节点失效和外部干扰下，自主形成组织、保持行动连续性、恢复组织能力，并通过持续适应建立防御与协作机制？</p>
+ </details>
+ <div class="callout green">
+  <strong>当前收敛点：</strong>研究的核心不是“Agent 如何完成任务”，而是“由 Agent 构成的集体如何成为一个能够持续行动、在中断后恢复、并在环境变化中演化的组织”。
+ </div>
+</section>
+
+
+<section id="references">
+ <div class="kicker">Starting points for literature review</div>
+ <h2>参考研究与文献入口</h2>
+ <p>以下是 v0.2 的起始文献线索，用于建立相关工作地图。它们支持的是不同的局部论点，不代表这些研究已经验证本文提出的 Agent 动态多中心架构。</p>
+ <ol>
+  <li><strong>Elinor Ostrom, <em>Governing the Commons</em>.</strong> 公共资源的自我治理、多中心制度安排、参与式规则、监督与冲突解决。可作为组织治理机制的理论起点。</li>
+  <li><strong>Appel &amp; Grennan (2023), “Control of Decentralized Autonomous Organizations”.</strong> 对 DAO 提案与控制结构的实证研究，提醒研究者区分代币分布、投票参与和实际决策控制。</li>
+  <li><strong>“Neither community nor corporation? A deeper look at DAOs” (Oxford Academic, 2026).</strong> 对 DAO 的组织形态、参与和权力集中问题提供新的经验研究线索；具体数据与方法应在正式文献综述中进一步核验。</li>
+  <li><strong>“The nature of the decentralised autonomous organisation” (Cambridge, 2025).</strong> 讨论 DAO 的组织性质、治理与长期可行性。</li>
+  <li><strong>公共区块链中心化因素的系统综述.</strong> 提醒研究者分别分析共识、开发、基础设施、治理和应用入口，而不是只看节点数量。</li>
+ </ol>
+ <p class="small">文献状态说明：此处为研究线索清单，不是完整、逐条核验的正式参考文献表。正式发布前应补齐作者、出版信息、DOI/稳定链接、研究样本、方法和局限，并检查版本与日期。</p>
+</section>
+
+<section>
+ <h2>给第一批协作者的邀请文字</h2>
+ <p>我们正在启动一个开放研究计划：Agent 自组织的形成、行动连续性、恢复与对抗。</p>
+ <p>起点是一个问题：当多个具有局部自主性的 Agent 不再依赖永久中心指挥，而是通过信息交换、任务分工、资源协调和反馈形成集体行动时，它们能否构成一个真正具有持续性的组织？</p>
+ <p>我们希望进一步研究：这种组织如何形成；信息、成员、资源或协作关系受到扰动时，行动连续性如何被打断；组织又如何恢复、重组，并通过经验积累形成适应能力。</p>
+ <p>这项工作横跨 Agent 工程、分布式系统、复杂系统、控制论、组织理论和安全研究。目前仍处于问题定义和实验设计阶段，欢迎带着不同背景加入，提出反例、理论、实验和实现方案。我们希望找到的不是对某个结论表示赞同的人，而是愿意一起把问题研究清楚的人。</p>
+ <div class="callout">
+  <strong>一句话：</strong>研究一个没有永久中心控制者的 Agent 网络，如何形成组织、保持行动连续性、在中断后恢复，并在持续适应中演化。
+ </div>
+</section>
+</main>
+</div>
+<footer>
+ <p>文档说明：v0.2 在 v0.1 基础上新增“去中心化与自组织”的概念区分、历史与软件先例、区块链和 DAO 的分层分析，以及“动态多中心自组织”工作概念。组织五阶段、组织构成模型、RSOAN 架构、动态多中心机制及实验指标均为启发式框架或待验证假设，不应误读为学界共识或实验定论。</p>
+ <p>建议协作方式：以本 HTML 为讨论入口，后续将术语、文献综述、实验协议、代码仓库和研究结果分别维护为可版本控制的独立文档。v0.2 优先邀请协作者共同检验“动态多中心自组织”是否是一个有解释力、可操作化、可证伪的研究命题。</p>
+<p>← 返回 <a href="../">DATUMOJ 计划总览</a> ｜ 相关：<a href="../hf-gov/">HF「government」数据集全量调查</a> · <a href="../orbis/">orbisdata 资源目录</a> · <a href="../cases/">100 个数据融合案例</a> · <a href="../verify/">30 个数据失真验证案例</a></p>
+</footer>
+</body>
+</html>
