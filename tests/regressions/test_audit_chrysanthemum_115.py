@@ -37,3 +37,18 @@ def test_duplicate_handling_unchanged():
     assert [d.dataset_key for d in result.datasets] == ["jp-estat-api:0001"]
     assert result.warnings == ["TABLE_INF[1] missing or invalid @id, skipped",
                                "TABLE_INF[3] duplicate @id 0001, skipped (kept first)"]
+
+
+@pytest.mark.parametrize("bad", [None, "x", 1, ["x"]])
+def test_non_object_record_skipped(bad):
+    obj = {"GET_STATS_LIST": {"RESULT": {"STATUS": 0}, "DATALIST_INF": {"TABLE_INF": [bad, table("0001")]}}}
+    data = json.dumps(obj, ensure_ascii=False).encode()
+    result = EstatAPIParser().parse(make_snapshot("jp-estat-api", "https://api.e-stat.go.jp/test", data), data)
+    assert [d.dataset_key for d in result.datasets] == ["jp-estat-api:0001"]
+    assert result.warnings == ["TABLE_INF[1] missing or invalid @id, skipped"]
+
+
+def test_zero_and_float_ids_are_kept():
+    result = parse(table(0), table(1.5))
+    assert [d.dataset_key for d in result.datasets] == ["jp-estat-api:0", "jp-estat-api:1.5"]
+    assert result.warnings == []

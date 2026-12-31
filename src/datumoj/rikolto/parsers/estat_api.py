@@ -60,7 +60,7 @@ class EstatAPIParser(Parser):
                 tables = _list(root["DATALIST_INF"].get("TABLE_INF"))
                 datasets, warnings, seen = [], [], set()
                 for i, table in enumerate(tables, 1):
-                    raw_id = table.get("@id")
+                    raw_id = table.get("@id") if isinstance(table, dict) else None
                     # bool 是 int 的子类，需单独排除
                     if isinstance(raw_id, bool) or not isinstance(raw_id, (str, int, float)) or not str(raw_id).strip():
                         warnings.append(f"TABLE_INF[{i}] missing or invalid @id, skipped")
