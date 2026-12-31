@@ -280,7 +280,14 @@ def test_default_retention_and_short_retention_marking(archive):
 def test_fresh_marker_after_unmarked_publication_restarts_grace(archive, monkeypatch):
     snap = record(archive, "entry")
     # An older reader/writer published a manifest without the new additive table.
-    archive.manager.push()
+    class Pinned(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return T0
+
+    with monkeypatch.context() as first_push:  # The real clock would date it after every marker.
+        first_push.setattr(state_module, "datetime", Pinned)
+        archive.manager.push()
     class Clock(datetime):
         @classmethod
         def now(cls, tz=None):
