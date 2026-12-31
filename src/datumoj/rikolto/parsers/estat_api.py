@@ -60,7 +60,12 @@ class EstatAPIParser(Parser):
                 tables = _list(root["DATALIST_INF"].get("TABLE_INF"))
                 datasets, warnings, seen = [], [], set()
                 for i, table in enumerate(tables, 1):
-                    sid = str(table["@id"])
+                    raw_id = table.get("@id")
+                    # bool 是 int 的子类，需单独排除
+                    if isinstance(raw_id, bool) or not isinstance(raw_id, (str, int, float)) or not str(raw_id).strip():
+                        warnings.append(f"TABLE_INF[{i}] missing or invalid @id, skipped")
+                        continue
+                    sid = str(raw_id)
                     if sid in seen:
                         warnings.append(f"TABLE_INF[{i}] duplicate @id {sid}, skipped (kept first)")
                         continue
