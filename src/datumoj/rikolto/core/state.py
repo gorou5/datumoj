@@ -1147,7 +1147,9 @@ class StateManager:
                 for kind, group in (("generations", expired), ("copies", copy_objects),
                                     ("raw", raw_objects if raw_enabled else []),
                                     ("orphan_raw", orphan_raw if raw_enabled and orphan_raw_enabled else [])):
-                    for deleted, failures in delete_retired_objects(self.store, group, check_delete):
+                    for deleted, failures in delete_retired_objects(
+                            self.store, group, check_delete, getattr(check, "require_remaining", None),
+                            getattr(check, "keep_until_expiry", None)):
                         size = sum(obj.size_bytes for obj in deleted)
                         report[f"{kind}_deleted"] += len(deleted)
                         if kind != "generations":

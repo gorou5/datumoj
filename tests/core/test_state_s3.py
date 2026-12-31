@@ -14,7 +14,12 @@ from moto import mock_aws
 
 from datumoj.rikolto.core.contracts import ContractError
 from datumoj.rikolto.core.lease import LEASE_KEY, LeaseError, LeaseManager
-from datumoj.rikolto.core.state_s3 import S3StateObjectStore, probe_conditional_writes
+from datumoj.rikolto.core.state_s3 import (
+    DELETE_ATTEMPT_BOUND,
+    S3StateObjectStore,
+    delete_retired_objects,
+    probe_conditional_writes,
+)
 from datumoj.rikolto.core.storage import StorageConfig
 from datumoj.rikolto.testing.contract_suites import StateObjectStoreSuite
 from datumoj.rikolto.testing.samples import T0
@@ -264,6 +269,59 @@ def test_bulk_rejects_invalid_batch_size_before_sdk(state_store, monkeypatch, co
     monkeypatch.setattr(state_store._client, "delete_objects", lambda **kw: pytest.fail("must not DELETE"))
     with pytest.raises(ValueError, match="200"):
         state_store.delete_objects([f"raw/{i}" for i in range(count)])
+
+
+def test_delete_bound_matches_client_timeouts(state_store):
+    config = state_store._client.meta.config
+    assert DELETE_ATTEMPT_BOUND == timedelta(seconds=3 * config.connect_timeout + config.read_timeout)
+
+
+@pytest.mark.parametrize("operation", ["DeleteObjects", "DeleteObject"])
+@pytest.mark.parametrize("outcome", ["refused_before_first_send", "retry_refused", "retry_succeeds"])
+def test_sdk_delete_attempts_and_the_lease(state_store, monkeypatch, operation, outcome):
+    key = "raw/a"
+    state_store.put(key, b"preserve")
+    [obj] = state_store.list_objects("raw/")
+    clock = [T0]
+    manager = LeaseManager(state_store, now=lambda: clock[0])
+    lease = manager.acquire("local/one")
+    attempts = []
+
+    def run_short():
+        clock[0] = lease.expires_at - timedelta(seconds=30)
+
+    def time_out_once(**kwargs):
+        attempts.append(clock[0])
+        if len(attempts) > 1:
+            return
+        if outcome == "retry_refused":
+            run_short()
+        raise EndpointConnectionError(endpoint_url="https://private.example.invalid")
+
+    events = state_store._client.meta.events
+    if outcome == "refused_before_first_send":
+        events.register(f"before-parameter-build.s3.{operation}", lambda **kwargs: run_short())
+    # Runs after the store's own guard, standing in for a first attempt that fails on the wire.
+    events.register_first(f"before-send.s3.{operation}", time_out_once)
+    monkeypatch.setattr("botocore.endpoint.time.sleep", lambda seconds: None)
+    if operation == "DeleteObject":
+        monkeypatch.setattr(state_store, "delete_objects", None)
+
+    def delete(check):
+        return list(delete_retired_objects(state_store, [obj], check, check.require_remaining,
+                                           check.keep_until_expiry))
+
+    with manager.maintain(lease) as check:
+        if outcome == "retry_succeeds":
+            assert delete(check) == [([obj], 0)]
+        else:
+            with pytest.raises(LeaseError, match="剩余时间不足"):
+                delete(check)
+    assert state_store._delete_guard is None
+    assert len(attempts) == {"refused_before_first_send": 0, "retry_refused": 1, "retry_succeeds": 2}[outcome]
+    assert state_store.exists(key) is (outcome != "retry_succeeds")
+    manager.release(lease.holder, lease.token)
+    assert manager.status()["held"] is (outcome != "refused_before_first_send")
 
 
 def test_retired_object_boundary_rejects_coordination_keys_and_checks_lease():
