@@ -242,7 +242,7 @@ def test_minority_dead_links_close_existing_issue_and_publish_success(world, htt
         source = next(row for row in result["sources"] if row["source_id"] == "jp-cloud0")
         row = next(row for row in result["source_health"] if row["source_id"] == "jp-cloud0")
         assert source["status"] == row["status"] == "degraded"
-        assert source["failures"] == {"crawl_failed": 1} and row["categories"] == {"http_error": 1}
+        assert source["failures"] == {"crawl_failed": 1} and row["categories"] == {"http_error": 1, "http_404": 1}
         assert row["consecutive_failures"] == 0 and row["first_failure_at"] is None
         generation = world.managers[-1].list()[0]
         assert generation.last_successful_runs["jp-cloud0"].run_id == source["run_id"]

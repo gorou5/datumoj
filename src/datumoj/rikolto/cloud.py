@@ -226,13 +226,18 @@ def _source(deps, spec, scheduler, remaining, started=None, deadline=None):
         crashed = any(reason in report.failures for reason in ("plan_error", "after_fetch_error"))
         if report.failures:
             record["failures"]["crawl_failed"] = sum(report.failures.values())
-            repeated = sum(snap.resource_url in failed_urls for snap in deps.manifest.snapshots_for(spec.id)
-                           if snap.snapshot_id not in seen
-                           and snap.outcome not in {FetchOutcome.ok, FetchOutcome.not_modified})
+            new_failures = [snap for snap in deps.manifest.snapshots_for(spec.id)
+                            if snap.snapshot_id not in seen
+                            and snap.outcome not in {FetchOutcome.ok, FetchOutcome.not_modified}]
+            repeated = sum(snap.resource_url in failed_urls for snap in new_failures)
             crawl_newly_failed = max(0, record["failures"]["crawl_failed"] - repeated)
             for category, count in report.failures.items():
                 category = category if category in {outcome.value for outcome in FetchOutcome} else "other"
                 _health_failure(health, phase, category, count)
+            for snap in new_failures:
+                # Only the number is published: the category must never carry remote text.
+                if snap.outcome is FetchOutcome.http_error and 100 <= (snap.http_status or 0) <= 599:
+                    _health_failure(health, phase, f"http_{snap.http_status}")
         if record["stop_reason"] == "deadline":
             deadline_phase = phase
         _progress("crawl_end", started, record)
