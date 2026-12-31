@@ -131,7 +131,7 @@ def _guarded_delete[T](store: StateObjectStore, check: Callable[[], None],
             return send()
     except (LeaseError, PreconditionFailed):
         raise  # Refused before sending, or the store confirmed that nothing changed.
-    except ContractError:
+    except (ContractError, KeyboardInterrupt, SystemExit):
         unknown = True  # Includes explicit rejections: the adapter does not tell them apart.
         raise
     finally:

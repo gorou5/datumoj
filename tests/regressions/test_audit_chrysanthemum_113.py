@@ -164,7 +164,8 @@ def test_short_lease_stops_and_leaves_rest_for_next_round(tmp_path, monkeypatch,
 
 
 @pytest.mark.parametrize("store_type", [BulkStore, FakeStateObjectStore], ids=["bulk", "single"])
-def test_unknown_delete_result_keeps_the_lease_until_expiry(tmp_path, monkeypatch, leases, store_type):
+@pytest.mark.parametrize("error", [ContractError, KeyboardInterrupt, SystemExit])
+def test_unknown_delete_result_keeps_the_lease_until_expiry(tmp_path, monkeypatch, leases, store_type, error):
     store = store_type()
     [(key, body)] = orphans(store, tmp_path, 1).items()
     manager, clock = leases(store)
@@ -174,12 +175,16 @@ def test_unknown_delete_result_keeps_the_lease_until_expiry(tmp_path, monkeypatc
 
     def time_out(*args):
         pending.append(lambda: original(*args))  # The server has the request and runs it later.
-        raise ContractError("synthetic read timeout")
+        raise error("synthetic timeout or interrupt")
 
     with monkeypatch.context() as patch:
         patch.setattr(store, name, time_out)
         with manager.maintain(old) as check:
-            assert cleanup(store, tmp_path / "old", check)["failures"] == 1
+            if error is ContractError:
+                assert cleanup(store, tmp_path / "old", check)["failures"] == 1
+            else:  # Ctrl-C and exit are not swallowed by cleanup.
+                with pytest.raises(error):
+                    cleanup(store, tmp_path / "old", check)
     manager.release(old.holder, old.token)  # What every cloud round does on its way out.
 
     def succeed():
