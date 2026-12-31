@@ -65,6 +65,21 @@ def test_cleanup_after_two_rollbacks_keeps_the_newer_unmarked_generation_restora
         "objects": 1, "bytes": snap.size, "unreadable": False}
 
 
+def test_every_retained_generation_is_read_not_only_the_newest(archive, twice_rolled_back, monkeypatch):
+    snap, _, needing = twice_rolled_back
+    # A newer publication makes the marked generation 4 non-current, with a manifest of its own.
+    record(archive, "later", when=T0, resource_type="feed")
+    current, _ = publish(archive, T0 + 4 * HOUR, monkeypatch)
+    history = {g.generation: g for g in archive.manager.list()}
+    refs = archive.manager.generation_raw_references
+    assert current.generation == 5 and needing.generation == 3
+    assert snap.sha256 not in refs(history[4], archive.specs) and snap.sha256 in refs(history[3], archive.specs)
+    report = archive.manager.cleanup(archive.specs, now=NOW, check=lambda: None, raw_enabled=True)
+    assert report["failures"] == 0 and report["generations_deleted"] == 2
+    assert_restorable(archive, snap, needing.generation)
+    assert report["raw_deleted"] == 0
+
+
 def test_held_raw_is_released_when_the_unmarked_generation_expires(archive, twice_rolled_back):
     snap, manager, newer = twice_rolled_back
     later = newer.created_at + RETENTION_WINDOW + timedelta(microseconds=1)
