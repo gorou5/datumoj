@@ -33,7 +33,7 @@ JMA Atom feed 的 `<updated>` 为空或缺失时不再中断，按没有截止�
 # 要求
 1. feed 的 `updated` 为空（`<updated/>`、只有空白）或缺失时不抛异常，不设截止点，未保存的条目照常排入。写测试。
 2. 已保存的条目仍然跳过；抓取数量上限、entry id 和链接的 host 白名单检查不变。写测试。
-3. 非空且能解析的 `updated` 的截止点行为不变；entry 缺 id 或链接仍然报错（这条不在本任务放宽）。
+3. 非空且能解析的 `updated` 的截止点行为不变；entry 缺 id，或选中的 `application/xml` 链接 href 为空时仍然报错（这条不在本任务放宽）；没有 `application/xml` 链接时仍用 entry id 作为 URL，并照常过 host 白名单。
 4. 回归测试放在 `tests/regressions/test_audit_chrysanthemum_116.py`，离线。
 
 # 不做

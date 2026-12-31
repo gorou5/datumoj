@@ -4,7 +4,7 @@ title: 云端补嵌达到失败上限时写进来源健康记录（#109）
 project: DATUMOJ
 status: ready
 priority: 2
-depends_on: []
+depends_on: ["DATUMOJ-CHRYSANTHEMUM-111"]
 runner: claude
 model: null
 tier: medium
