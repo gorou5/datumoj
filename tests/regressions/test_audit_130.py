@@ -19,7 +19,7 @@ def test_two_failed_rounds_open_issue_and_successful_round_closes(world, httpser
         result, _ = invoke(world, f"failure-{attempt}")
         assert result["generation"] == attempt and result["exit_status"] == 1
         row = next(row for row in result["source_health"] if row["source_id"] == "jp-cloud0")
-        assert row["categories"] == {"http_error": 1}
+        assert row["categories"] == {"http_error": 1, "http_503": 1}
         assert row["consecutive_failures"] == attempt
         assert run_script(world.tmp, result["source_health"], result["generation"]).returncode == 0
         state = json.loads(fake_gh.read_text())
