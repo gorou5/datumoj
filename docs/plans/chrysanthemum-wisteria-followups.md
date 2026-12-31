@@ -76,6 +76,11 @@
 | 109 | A | 发布后补：按新版本重解析后，撤下旧版本独有、仍指向本快照的文档，撤完才记 published（108 的遗留，#252 评论与验收记录第 5 节第 6 条；2026-12-12 由项目负责人决定做） | — | other_family |
 | 110 | A | 发布后补：109 撤下前核对写入方（同 sha256 的另一资源最后写入的不动），撤下后能被同快照的后续解析（升版或版本回退）恢复，104/106 的年度表除外（109 推送前本地 CodeRabbit 两条 Major，2026-12-12 核实属实；109 与 110 一起进 main） | — | other_family |
 | 111 | A | 发布后补：来源健康记录给 `http_error` 加按状态码的类别（如 `http_403`），让 `[source-broken]` issue 看得到状态码；用于查 jp-abr 在 Actions 上连续失败（#142）。只改诊断，不修 jp-abr 本身（2026-12-14 由项目负责人决定做） | — | other_family |
+| 112 | A | 发布后补：清理不删回滚后保留代次恢复所需的 raw（#131，2026-12-31 核实仍成立并已复现） | — | other_family |
+| 113 | A | 发布后补：租约接管后旧持有者在途的删除请求不破坏新代次（#130，2026-12-31 核实仍成立并已复现） | — | other_family |
+| 114 | A | 发布后补：run 模式补嵌达到失败上限时写进 `source_health`（#109） | — | other_family |
+| 115 | A | 发布后补：e-Stat 目录跳过缺 `@id` 的记录，保留其他记录（#132） | — | other_family |
+| 116 | A | 发布后补：JMA feed 的 `updated` 为空时按没有截止点处理（#133）。#134 暂缓，等重新启用 cloud-embed 时再定 | — | other_family |
 | 201 | B | 打包支持 reporter、partner、flow、valuation、month | 102 | other_family |
 | 202 | B | 署名与许可通知文件，从注册表生成 | — | other_family |
 | 203 | B | 闸门收集全部违规后一次报出 | — | other_family |
