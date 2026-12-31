@@ -9,7 +9,7 @@
 
 | 要求 | 怎么做的 | 对应测试 |
 |---|---|---|
-| 1. 非当前保留代次恢复所需的 raw 不列入删除 | 上述口径改动 | 未标记引用：`test_audit_chrysanthemum_112.py::test_cleanup_after_two_rollbacks_keeps_the_newer_unmarked_generation_restorable`；受策略保护：已有的 `tests/test_state_raw_policy.py::test_only_what_a_retained_restore_needs_is_held` |
+| 1. 非当前保留代次恢复所需的 raw 不列入删除 | 上述口径改动 | 未标记引用：`test_audit_chrysanthemum_112.py::test_cleanup_after_two_rollbacks_keeps_the_newer_unmarked_generation_restorable`；多个保留代次逐个读取（较新的带标记、不需要，更早的才需要）：`::test_every_retained_generation_is_read_not_only_the_newest`；受策略保护：已有的 `tests/test_state_raw_policy.py::test_only_what_a_retained_restore_needs_is_held` |
 | 2. 两次回滚回归测试 | 发布带标记代次 → 回滚到无标记代次并发布 → 回滚到带标记代次并发布 → 清理 → 用无缓存的新 `StateManager` 从远端恢复较新的无标记代次并比对 raw 内容 | 同上；代次过期后 raw 照常删：`::test_held_raw_is_released_when_the_unmarked_generation_expires` |
 | 3a. manifest 读不到时不删未经回执确认的 raw | `None` 分支未改 | 已有的 `test_state_raw_policy.py::test_unreadable_retained_manifest_protects_all_unconfirmed_raw` |
 | 3b. NAS 回执确认过的照常提前删 | 未改 | 已有的 `::test_receipt_confirmed_raw_is_not_held`；回滚场景下：`test_audit_chrysanthemum_112.py::test_receipt_still_deletes_early_after_two_rollbacks` |
@@ -28,9 +28,10 @@
 
 ## 验证
 - 改代码前运行新回归文件：两次回滚用例失败（清理后恢复报“远端缺少 manifest 引用的 raw”），其余 3 个通过。
-- 改后：验收命令第 1 条 34 个通过；`make lint` 通过。
+- 改后：验收命令第 1 条 35 个通过；`make lint` 通过。
+- 审查后补的多代次用例：在临时副本里把 `_retained_restore_needs` 改成只读第一个保留代次就停，该用例失败（恢复报“远端缺少 manifest 引用的 raw”），其余 4 个通过。
 - 上述两条用例：在改前的 `state.py`（临时副本）和改后的 `state.py` 上都通过。
-- 相关测试（涉及清理、状态、回滚的 71 个测试文件）：1181 通过、0 失败。
+- 相关测试（涉及清理、状态、回滚的 71 个测试文件）：1181 通过、0 失败（补多代次用例之前运行）。
 - 全量命令未运行，由协调者运行。
 
 ## 变更文件
