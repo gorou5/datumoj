@@ -7,6 +7,8 @@ import hashlib
 import re
 import uuid
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager, nullcontext
+from datetime import timedelta
 from pathlib import PurePosixPath
 
 import boto3
@@ -15,6 +17,11 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from datumoj.rikolto.core.contracts import ContractError, PreconditionFailed, StateObject, StateObjectStore
 from datumoj.rikolto.core.storage import StorageConfig, load_s3_credentials
+
+_CONNECT_TIMEOUT_S, _READ_TIMEOUT_S = 10, 60
+# One HTTP attempt, not one SDK call: every retry is re-checked before it is sent, so
+# attempts and backoff need not be added (the full 3-attempt call would outlast ttl * 2/3).
+DELETE_ATTEMPT_BOUND = timedelta(seconds=_CONNECT_TIMEOUT_S + _READ_TIMEOUT_S)
 
 
 def probe_conditional_writes(store: S3StateObjectStore) -> dict:
@@ -94,22 +101,38 @@ def _check_retired_key(key: str) -> None:
         raise ValueError("清理只允许删除代次清单和内容对象")
 
 
-def delete_retired_object(store: StateObjectStore, obj: StateObject, check: Callable[[], None]) -> None:
+def _guarded_delete[T](store: StateObjectStore, check: Callable[[], None],
+                       require_remaining: Callable[[timedelta], None] | None, send: Callable[[], T]) -> T:
+    """Send one delete only while the lease outlives it, so no successor can see it in flight."""
+    def guard() -> None:
+        check()
+        if require_remaining is not None:
+            require_remaining(DELETE_ATTEMPT_BOUND)
+
+    guard()
+    attempts = getattr(store, "guard_delete_attempts", None)
+    with attempts(guard) if attempts else nullcontext():
+        return send()
+
+
+def delete_retired_object(store: StateObjectStore, obj: StateObject, check: Callable[[], None],
+                          require_remaining: Callable[[timedelta], None] | None = None) -> None:
     """Leased deletion of immutable garbage only; never a coordination object.
 
     R2 may ignore DELETE conditions. The lease and immutable namespaces provide
     the safety boundary here; current and lease coordination still use PUT CAS.
     """
     _check_retired_key(obj.key)
-    check()
-    store.delete_if_match(obj.key, obj.etag)
+    _guarded_delete(store, check, require_remaining, lambda: store.delete_if_match(obj.key, obj.etag))
 
 
-def delete_retired_objects(store: StateObjectStore, objects: list[StateObject],
-                           check: Callable[[], None]) -> Iterator[tuple[list[StateObject], int]]:
+def delete_retired_objects(store: StateObjectStore, objects: list[StateObject], check: Callable[[], None],
+                           require_remaining: Callable[[timedelta], None] | None = None,
+                           ) -> Iterator[tuple[list[StateObject], int]]:
     """Yield confirmed deletions and failure counts, stopping at the first failed batch.
 
-    The caller's check enforces the lease and time budget before each request.
+    The caller's check enforces the lease and time budget before each request;
+    ``require_remaining`` also keeps each request inside the lease's lifetime.
     Stores without the optional bulk method retain conditional single deletion.
     """
     delete_many = getattr(store, "delete_objects", None)
@@ -119,11 +142,11 @@ def delete_retired_objects(store: StateObjectStore, objects: list[StateObject],
         for obj in batch:
             _check_retired_key(obj.key)
         if callable(delete_many):
-            check()
-            deleted_keys = delete_many([obj.key for obj in batch])
+            keys = [obj.key for obj in batch]
+            deleted_keys = _guarded_delete(store, check, require_remaining, lambda keys=keys: delete_many(keys))
             deleted = [obj for obj in batch if obj.key in deleted_keys]
         else:
-            delete_retired_object(store, batch[0], check)
+            delete_retired_object(store, batch[0], check, require_remaining)
             deleted = batch
         failures = len(batch) - len(deleted)
         yield deleted, failures
@@ -133,6 +156,8 @@ def delete_retired_objects(store: StateObjectStore, objects: list[StateObject],
 
 class S3StateObjectStore:
     """StateObjectStore, with server-validated writes and opaque service ETags."""
+
+    _delete_guard: Callable[[], None] | None = None
 
     def __init__(self, config: StorageConfig):
         if not config.s3_endpoint or not config.s3_bucket:
@@ -148,10 +173,26 @@ class S3StateObjectStore:
                 aws_access_key_id=access_key,
                 aws_secret_access_key=secret_key,
                 config=Config(signature_version="s3v4", s3={"addressing_style": "path"},
-                              max_pool_connections=16, connect_timeout=10, read_timeout=60, retries={"max_attempts": 2}),
+                              max_pool_connections=16, connect_timeout=_CONNECT_TIMEOUT_S,
+                              read_timeout=_READ_TIMEOUT_S, retries={"max_attempts": 2}),
             )
         except (BotoCoreError, ValueError):
             raise ContractError("S3 状态客户端初始化失败") from None
+        for operation in ("DeleteObject", "DeleteObjects"):
+            self._client.meta.events.register_first(f"before-send.s3.{operation}", self._before_delete_attempt)
+
+    @contextmanager
+    def guard_delete_attempts(self, guard: Callable[[], None]) -> Iterator[None]:
+        """Re-run ``guard`` before every DELETE attempt, including SDK retries."""
+        self._delete_guard = guard
+        try:
+            yield
+        finally:
+            self._delete_guard = None
+
+    def _before_delete_attempt(self, **_) -> None:
+        if self._delete_guard is not None:
+            self._delete_guard()
 
     def _key(self, key: str, *, prefix: bool = False) -> str:
         check_key(key, prefix=prefix)

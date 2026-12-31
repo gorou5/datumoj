@@ -115,6 +115,11 @@ class LeaseManager:
     def check(self, lease: WriteLease) -> None:
         self._owned(lease.holder, lease.token)
 
+    def require_remaining(self, lease: WriteLease, margin: timedelta) -> None:
+        """Before an irreversible request: it must be over before anyone may take over."""
+        if self._now() + margin >= self._owned(lease.holder, lease.token)[0].expires_at:
+            raise LeaseError("写入租约剩余时间不足，停止删除")
+
     def credentials(self, *, active: bool = True) -> WriteLease:
         """Resolve a process-local bearer token without exposing it in errors."""
         found = self._read()
@@ -167,6 +172,8 @@ class LeaseManager:
                 raise LeaseError("写入租约续期失败，本轮作废")
             self.check(lease)
 
+        # An attribute, so that callers taking a plain zero-argument check keep working.
+        check.require_remaining = lambda margin: self.require_remaining(lease, margin)
         check()
         thread = Thread(target=heartbeat, name="datumoj-lease", daemon=True)
         thread.start()
