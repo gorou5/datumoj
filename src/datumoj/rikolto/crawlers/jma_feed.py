@@ -45,8 +45,6 @@ def _updated_at(value: str) -> datetime | None:
 def _feed_entries(data: bytes) -> tuple[str, list[tuple[str, str, str]]]:
     root = _xml_root(data)
     updated = _text(root.find(f"{{{ATOM}}}updated"))
-    if not updated:
-        raise ValueError("JMA Atom feed 缺少 updated")
 
     entries = []
     for entry in root.findall(f"{{{ATOM}}}entry"):

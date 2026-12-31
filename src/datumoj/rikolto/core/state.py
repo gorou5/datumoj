@@ -574,10 +574,11 @@ def _manifest_raw_references(manifest: Path) -> set[str]:
 def _retained_restore_needs(retained: list[StateGeneration], current: int, specs: list[SourceSpec],
                             check: Callable[[], None],
                             retained_refs: Callable[..., set[str]] | None) -> set[str] | None:
-    """Raw that restoring an older retained generation requires despite optional markers.
+    """Raw that restoring a non-current retained generation requires, by its own manifest.
 
-    Restore re-applies the raw policy to the restored manifest. None means a
-    manifest could not be read, so nothing is known to be unneeded.
+    The current manifest's markers say nothing about other generations: after
+    rollbacks a newer one may lack them. None means a manifest could not be
+    read, so nothing is known to be unneeded.
     """
     def manifest_sha(generation):
         return next((c.sha256 for c in generation.stores if c.name == "manifest.sqlite"), None)
@@ -1146,7 +1147,9 @@ class StateManager:
                 for kind, group in (("generations", expired), ("copies", copy_objects),
                                     ("raw", raw_objects if raw_enabled else []),
                                     ("orphan_raw", orphan_raw if raw_enabled and orphan_raw_enabled else [])):
-                    for deleted, failures in delete_retired_objects(self.store, group, check_delete):
+                    for deleted, failures in delete_retired_objects(
+                            self.store, group, check_delete, getattr(check, "require_remaining", None),
+                            getattr(check, "keep_until_expiry", None)):
                         size = sum(obj.size_bytes for obj in deleted)
                         report[f"{kind}_deleted"] += len(deleted)
                         if kind != "generations":
@@ -1214,8 +1217,8 @@ class StateManager:
                                   specs: list[SourceSpec] | None = None) -> set[str]:
         """Read a retained manifest with the restore checksum/cache boundary.
 
-        Return every referenced hash, or with ``specs`` only the policy-protected
-        ones, which restore requires whatever their optional markers say.
+        Return every referenced hash, or with ``specs`` exactly what restore
+        requires: unmarked references plus policy-protected ones.
         """
         stores = [copy for copy in candidate.stores
                   if copy.name == "manifest.sqlite" or copy.name.startswith("manifest.sqlite.blocks/")]
@@ -1224,7 +1227,7 @@ class StateManager:
         with self._temporary_stage(prefix="retained-refs-") as stage:
             self._materialize_copies(stores, stage)
             manifest = stage / "manifest.sqlite"
-            return _manifest_raw_references(manifest) if specs is None else _raw_policy(manifest, specs)[1]
+            return _manifest_raw_references(manifest) if specs is None else _raw_refs(stage, specs=specs)
 
     def _materialize_copies(self, stores: list[StoreCopy], stage: Path) -> None:
         """Download only the selected stores, retaining restore validation and reuse."""
