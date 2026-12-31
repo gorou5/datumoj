@@ -356,7 +356,7 @@ def _failure_streak(history, source_id):
     return count, first
 
 
-def _source_health(scheduler, current, generation=None):
+def _source_health(scheduler, current, generation=None, embed_limited=()):
     # Older callers can replace the scheduler/source executor without exposing
     # a ledger. Do not invent health evidence for those adapters.
     if not hasattr(scheduler, "_read_history"):
@@ -398,6 +398,9 @@ def _source_health(scheduler, current, generation=None):
                 row["phase"] = next(iter(runs[0]["failures"])).removesuffix("_failed")
     for row in health.values():
         row["consecutive_failures"], row["first_failure_at"] = _failure_streak(history, row["source_id"])
+        if row["source_id"] in embed_limited:
+            # Backfill is not in the run ledger: here the number means embedding failures.
+            row["consecutive_failures"] = max(row["consecutive_failures"], VECTOR_FAILURE_LIMIT)
     return list(health.values())
 
 
@@ -419,7 +422,7 @@ def _embedding_counts(pipeline, before, source_id):
     return deferred, failed
 
 
-def _backfill(deps, remaining, started, max_minutes, check, result, before_round, *, embed_only=False):
+def _backfill(deps, remaining, started, max_minutes, check, result, before_round, *, embed_only=False, embed_limited=None):
     pipeline = getattr(deps, "pipeline_deps", None)
     if pipeline is None:
         return remaining
@@ -464,6 +467,17 @@ def _backfill(deps, remaining, started, max_minutes, check, result, before_round
                     result["failed_sources"].append(existing)
                 reasons = existing["reasons"]
                 reasons["embedding_failed"] = reasons.get("embedding_failed", 0) + failed
+                health = next((row for row in result["source_health"] if row["source_id"] == spec.id), None)
+                if health is None:
+                    health = {"source_id": spec.id, "status": "failed", "phase": "embedding", "categories": {},
+                              "consecutive_failures": VECTOR_FAILURE_LIMIT, "first_failure_at": None}
+                    result["source_health"].append(health)
+                    if embed_limited is not None:
+                        embed_limited.add(spec.id)
+                elif health["status"] != "failed":
+                    health.update(status="degraded", phase=health["phase"] or "embedding")
+                categories = health["categories"]
+                categories["embedding_failed"] = categories.get("embedding_failed", 0) + failed
         exclude.update(key for key, count in _failure_counts(pipeline).items() if count > before.get(key, 0))
         if embed_only:
             result["vector_pending"] = sum(item["chunks"] for item in _load_vector_state(pipeline)["missing"].values())
@@ -1573,6 +1587,7 @@ def _round(*, work_dir, max_embed, max_minutes, reserve_minutes, embed_only, no_
                             result["run_now_skipped"] = [s for s in run_now if s not in runnable]
                         result["due"] = len(due)
                         remaining = max_embed
+                        embed_limited = set()
                         pipeline = getattr(deps, "pipeline_deps", None)
                         before_round = _failure_counts(pipeline) if pipeline is not None else {}
                         uploads = _RawUploads(getattr(deps, "raw", None))
@@ -1663,7 +1678,8 @@ def _round(*, work_dir, max_embed, max_minutes, reserve_minutes, embed_only, no_
                         if (capacity["tier"] not in {"freeze", "stop"}
                                 and not (capacity.get("mid_round_freeze") or capacity.get("mid_round_stop"))):
                             phase = "backfill"
-                            remaining = _backfill(deps, remaining, started, max_minutes, check, result, before_round)
+                            remaining = _backfill(deps, remaining, started, max_minutes, check, result, before_round,
+                                                  embed_limited=embed_limited)
                     retention = db_retention.settings()
                     if retention["enabled"] and not embed_only:
                         phase = "db_retention"
@@ -1746,7 +1762,9 @@ def _round(*, work_dir, max_embed, max_minutes, reserve_minutes, embed_only, no_
                     _next_round(result)
                     _progress("cleanup_end", started, result)
                     if not embed_only:
-                        result["source_health"] = _source_health(scheduler, result["source_health"], generation)
+                        result["source_health"] = _source_health(
+                            scheduler, result["source_health"], generation, embed_limited,
+                        )
                     failed = bool(result["embedding_failed"] if embed_only else result["failed_sources"])
                     if (not failed and not embed_only and capacity["tier"] not in {"freeze", "stop"}
                             and not (capacity.get("mid_round_freeze") or capacity.get("mid_round_stop"))):
