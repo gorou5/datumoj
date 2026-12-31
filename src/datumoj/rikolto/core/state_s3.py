@@ -16,12 +16,14 @@ from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
 from datumoj.rikolto.core.contracts import ContractError, PreconditionFailed, StateObject, StateObjectStore
+from datumoj.rikolto.core.lease import LeaseError
 from datumoj.rikolto.core.storage import StorageConfig, load_s3_credentials
 
 _CONNECT_TIMEOUT_S, _READ_TIMEOUT_S = 10, 60
-# One HTTP attempt, not one SDK call: every retry is re-checked before it is sent, so
-# attempts and backoff need not be added (the full 3-attempt call would outlast ttl * 2/3).
-DELETE_ATTEMPT_BOUND = timedelta(seconds=_CONNECT_TIMEOUT_S + _READ_TIMEOUT_S)
+# One HTTP attempt, not one SDK call: every retry is re-checked before it is sent (the full
+# 3-attempt call would outlast ttl * 2/3). The connect timeout also applies to the TLS
+# handshake and to sending the body, hence three of them.
+DELETE_ATTEMPT_BOUND = timedelta(seconds=3 * _CONNECT_TIMEOUT_S + _READ_TIMEOUT_S)
 
 
 def probe_conditional_writes(store: S3StateObjectStore) -> dict:
@@ -102,37 +104,63 @@ def _check_retired_key(key: str) -> None:
 
 
 def _guarded_delete[T](store: StateObjectStore, check: Callable[[], None],
-                       require_remaining: Callable[[timedelta], None] | None, send: Callable[[], T]) -> T:
-    """Send one delete only while the lease outlives it, so no successor can see it in flight."""
+                       require_remaining: Callable[[timedelta], None] | None,
+                       keep_until_expiry: Callable[[], None] | None, send: Callable[[], T]) -> T:
+    """Start each attempt of one delete only with enough lease left.
+
+    This cannot promise that the server is done when the client returns. After a retry or
+    an error that leaves the outcome open, the lease is kept until it expires.
+    """
+    attempts = 0
+
     def guard() -> None:
         check()
         if require_remaining is not None:
             require_remaining(DELETE_ATTEMPT_BOUND)
 
+    def guard_attempt() -> None:
+        nonlocal attempts
+        attempts += 1
+        guard()
+
     guard()
-    attempts = getattr(store, "guard_delete_attempts", None)
-    with attempts(guard) if attempts else nullcontext():
-        return send()
+    scope = getattr(store, "guard_delete_attempts", None)
+    unknown = False
+    try:
+        with scope(guard_attempt) if scope else nullcontext():
+            return send()
+    except (LeaseError, PreconditionFailed):
+        raise  # Refused before sending, or the store confirmed that nothing changed.
+    except ContractError:
+        unknown = True  # Includes explicit rejections: the adapter does not tell them apart.
+        raise
+    finally:
+        if keep_until_expiry is not None and (unknown or attempts > 1):
+            keep_until_expiry()
 
 
 def delete_retired_object(store: StateObjectStore, obj: StateObject, check: Callable[[], None],
-                          require_remaining: Callable[[timedelta], None] | None = None) -> None:
+                          require_remaining: Callable[[timedelta], None] | None = None,
+                          keep_until_expiry: Callable[[], None] | None = None) -> None:
     """Leased deletion of immutable garbage only; never a coordination object.
 
     R2 may ignore DELETE conditions. The lease and immutable namespaces provide
     the safety boundary here; current and lease coordination still use PUT CAS.
     """
     _check_retired_key(obj.key)
-    _guarded_delete(store, check, require_remaining, lambda: store.delete_if_match(obj.key, obj.etag))
+    _guarded_delete(store, check, require_remaining, keep_until_expiry,
+                    lambda: store.delete_if_match(obj.key, obj.etag))
 
 
 def delete_retired_objects(store: StateObjectStore, objects: list[StateObject], check: Callable[[], None],
                            require_remaining: Callable[[timedelta], None] | None = None,
+                           keep_until_expiry: Callable[[], None] | None = None,
                            ) -> Iterator[tuple[list[StateObject], int]]:
     """Yield confirmed deletions and failure counts, stopping at the first failed batch.
 
     The caller's check enforces the lease and time budget before each request;
-    ``require_remaining`` also keeps each request inside the lease's lifetime.
+    ``require_remaining`` and ``keep_until_expiry`` come from a maintained lease; see
+    ``_guarded_delete``.
     Stores without the optional bulk method retain conditional single deletion.
     """
     delete_many = getattr(store, "delete_objects", None)
@@ -143,10 +171,11 @@ def delete_retired_objects(store: StateObjectStore, objects: list[StateObject], 
             _check_retired_key(obj.key)
         if callable(delete_many):
             keys = [obj.key for obj in batch]
-            deleted_keys = _guarded_delete(store, check, require_remaining, lambda keys=keys: delete_many(keys))
+            deleted_keys = _guarded_delete(store, check, require_remaining, keep_until_expiry,
+                                           lambda keys=keys: delete_many(keys))
             deleted = [obj for obj in batch if obj.key in deleted_keys]
         else:
-            delete_retired_object(store, batch[0], check, require_remaining)
+            delete_retired_object(store, batch[0], check, require_remaining, keep_until_expiry)
             deleted = batch
         failures = len(batch) - len(deleted)
         yield deleted, failures

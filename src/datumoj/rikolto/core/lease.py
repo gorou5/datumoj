@@ -45,6 +45,7 @@ class LeaseManager:
         if ttl <= timedelta(0):
             raise LeaseError("租约时长必须为正")
         self.store, self.now, self.ttl = store, now, ttl
+        self._kept: set[str] = set()  # Tokens whose lease must run out instead of being released.
 
     def _now(self) -> datetime:
         value = self.now()
@@ -116,8 +117,9 @@ class LeaseManager:
         self._owned(lease.holder, lease.token)
 
     def require_remaining(self, lease: WriteLease, margin: timedelta) -> None:
-        """Before an irreversible request: it must be over before anyone may take over."""
-        if self._now() + margin >= self._owned(lease.holder, lease.token)[0].expires_at:
+        """Refuse to start an irreversible request with no more than ``margin`` left."""
+        expires_at = self._owned(lease.holder, lease.token)[0].expires_at
+        if self._now() + margin >= expires_at:  # Read the clock after the possibly slow read.
             raise LeaseError("写入租约剩余时间不足，停止删除")
 
     def credentials(self, *, active: bool = True) -> WriteLease:
@@ -145,8 +147,14 @@ class LeaseManager:
             raise LeaseError("租约续期竞争失败，本轮作废") from None
         return renewed
 
+    def keep_until_expiry(self, lease: WriteLease) -> None:
+        """A request may still be running on the server: stop renewing and do not release."""
+        self._kept.add(lease.token)
+
     def release(self, holder: str, token: str) -> None:
         _, etag = self._owned(holder, token, active=False)
+        if token in self._kept:
+            return
         released = _ReleasedLease(released_at=self._now())
         try:
             self.store.put_if_match(LEASE_KEY, released.model_dump_json().encode(), etag)
@@ -161,6 +169,8 @@ class LeaseManager:
 
         def heartbeat() -> None:
             while not stopped.wait(self.ttl.total_seconds() / 3):
+                if lease.token in self._kept:
+                    return
                 try:
                     self.renew(lease.holder, lease.token)
                 except Exception:  # noqa: BLE001 -- 任意 SDK 续期失败都必须立即标记租约失效。
@@ -172,8 +182,10 @@ class LeaseManager:
                 raise LeaseError("写入租约续期失败，本轮作废")
             self.check(lease)
 
-        # An attribute, so that callers taking a plain zero-argument check keep working.
+        # Attributes, so plain zero-argument checks keep working. StateManager.cleanup looks them
+        # up by name and deletes without this protection if they are missing.
         check.require_remaining = lambda margin: self.require_remaining(lease, margin)
+        check.keep_until_expiry = lambda: self.keep_until_expiry(lease)
         check()
         thread = Thread(target=heartbeat, name="datumoj-lease", daemon=True)
         thread.start()

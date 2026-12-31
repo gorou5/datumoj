@@ -171,6 +171,80 @@ def test_healthy_heartbeat_always_leaves_room_for_a_delete(leases):
     assert DELETE_ATTEMPT_BOUND < LeaseManager(FakeStateObjectStore()).ttl * 2 / 3
 
 
+def test_maintain_check_always_carries_the_delete_protection(leases):
+    # Cleanup looks these up by name and runs unprotected without them.
+    manager, _ = leases
+    with manager.maintain(manager.acquire("local/one")) as check:
+        assert callable(check.require_remaining) and callable(check.keep_until_expiry)
+
+
+def test_slow_lease_read_counts_against_the_delete_window(leases, store, monkeypatch):
+    manager, clock = leases
+    lease = manager.acquire("local/one")
+    margin = timedelta(seconds=90)
+    clock[0] = lease.expires_at - margin - timedelta(seconds=5)
+    get = store.get
+
+    def slow(key):
+        found = get(key)
+        clock[0] += timedelta(seconds=10)
+        return found
+
+    monkeypatch.setattr(store, "get", slow)
+    with pytest.raises(LeaseError, match="剩余时间不足"):
+        manager.require_remaining(lease, margin)
+
+
+def test_kept_lease_is_neither_renewed_nor_released(leases, store, monkeypatch):
+    import datumoj.rikolto.core.lease as module
+
+    manager, clock = leases
+    lease = manager.acquire("local/one")
+    original = store.get(LEASE_KEY)
+    beats = []
+
+    class DeferredThread:
+        def __init__(self, *, target, **kwargs):
+            beats.append(target)
+
+        def start(self):
+            pass
+
+        def join(self):
+            pass
+
+    class OneBeat:
+        waits = 0
+
+        def wait(self, timeout):
+            self.waits += 1
+            return self.waits > 1
+
+        def set(self):
+            pass
+
+        def is_set(self):
+            return False
+
+    monkeypatch.setattr(module, "Thread", DeferredThread)
+    monkeypatch.setattr(module, "Event", OneBeat)
+    with manager.maintain(lease) as check:
+        check.keep_until_expiry()
+        clock[0] += timedelta(seconds=60)
+        beats[0]()  # One heartbeat tick after the mark.
+        check()  # The holder itself keeps working until expiry.
+    with pytest.raises(LeaseError, match="不属于本次持有者"):
+        manager.release(lease.holder, "wrong")
+    manager.release(lease.holder, lease.token)
+    assert store.get(LEASE_KEY) == original
+    with pytest.raises(LeaseError, match="占用"):
+        manager.acquire("actions/two", force=True)
+    clock[0] = lease.expires_at
+    manager.acquire("actions/two", force=True)
+    with pytest.raises(LeaseError, match="不属于本次持有者"):
+        manager.release(lease.holder, lease.token)
+
+
 @pytest.mark.parametrize("operation", ["takeover", "reacquire", "renew", "release"])
 def test_cas_race_never_changes_successor(leases, store, monkeypatch, operation):
     manager, clock = leases

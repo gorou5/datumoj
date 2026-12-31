@@ -5,14 +5,15 @@ from datetime import timedelta
 
 import pytest
 
+from datumoj.rikolto.core.contracts import ContractError, PreconditionFailed
 from datumoj.rikolto.core.lease import LeaseError, LeaseManager
 from datumoj.rikolto.core.manifest import SqliteManifest
 from datumoj.rikolto.core.state import StateManager
 from datumoj.rikolto.testing.fakes import FakeStateObjectStore
 from datumoj.rikolto.testing.samples import T0, make_snapshot, make_spec
 
-# The longest one delete attempt can take with the client's connect=10s and read=60s.
-REQUEST = timedelta(seconds=70)
+# One delete attempt with connect=10s (TCP, TLS, request body) and read=60s.
+REQUEST = timedelta(seconds=90)
 
 
 class BulkStore(FakeStateObjectStore):
@@ -160,3 +161,58 @@ def test_short_lease_stops_and_leaves_rest_for_next_round(tmp_path, monkeypatch,
         report = cleanup(store, tmp_path / "old", check)
     assert report["failures"] == 0 and report["orphan_raw_deleted"] == count - first
     assert not any(map(store.exists, objects))
+
+
+@pytest.mark.parametrize("store_type", [BulkStore, FakeStateObjectStore], ids=["bulk", "single"])
+def test_unknown_delete_result_keeps_the_lease_until_expiry(tmp_path, monkeypatch, leases, store_type):
+    store = store_type()
+    [(key, body)] = orphans(store, tmp_path, 1).items()
+    manager, clock = leases(store)
+    old = manager.acquire("local/old")
+    name = "delete_objects" if store_type is BulkStore else "delete_if_match"
+    original, pending = getattr(store, name), []
+
+    def time_out(*args):
+        pending.append(lambda: original(*args))  # The server has the request and runs it later.
+        raise ContractError("synthetic read timeout")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, name, time_out)
+        with manager.maintain(old) as check:
+            assert cleanup(store, tmp_path / "old", check)["failures"] == 1
+    manager.release(old.holder, old.token)  # What every cloud round does on its way out.
+
+    def succeed():
+        manager.acquire("nas/new", force=True)
+        publish(store, tmp_path / "new", [body])
+
+    early = True
+    try:
+        succeed()
+    except LeaseError:
+        early = False
+    pending.pop()()  # The old request lands.
+    if not early:
+        clock[0] = old.expires_at
+        succeed()
+    replica = tmp_path / "replica"
+    assert StateManager(store, replica).restore(replica, raw="local")["verified"]
+    assert (replica / key).read_bytes() == body
+    assert not early
+
+
+@pytest.mark.parametrize("error", [OSError, PreconditionFailed])
+def test_delete_with_a_definite_outcome_still_releases(tmp_path, monkeypatch, leases, error):
+    store = BulkStore()
+    orphans(store, tmp_path, 1)
+    manager, _ = leases(store)
+    old = manager.acquire("local/old")
+
+    def fail(keys):
+        raise error("synthetic")
+
+    monkeypatch.setattr(store, "delete_objects", fail)
+    with manager.maintain(old) as check:
+        assert cleanup(store, tmp_path / "old", check)["failures"] == 1
+    manager.release(old.holder, old.token)
+    assert manager.status() == {"held": False}

@@ -273,11 +273,13 @@ def test_bulk_rejects_invalid_batch_size_before_sdk(state_store, monkeypatch, co
 
 def test_delete_bound_matches_client_timeouts(state_store):
     config = state_store._client.meta.config
-    assert DELETE_ATTEMPT_BOUND == timedelta(seconds=config.connect_timeout + config.read_timeout)
+    assert DELETE_ATTEMPT_BOUND == timedelta(seconds=3 * config.connect_timeout + config.read_timeout)
 
 
-@pytest.mark.parametrize("operation,key", [("DeleteObjects", "raw/a"), ("DeleteObject", "raw/a")])
-def test_sdk_retry_rechecks_the_delete_window(state_store, monkeypatch, operation, key):
+@pytest.mark.parametrize("operation", ["DeleteObjects", "DeleteObject"])
+@pytest.mark.parametrize("outcome", ["refused_before_first_send", "retry_refused", "retry_succeeds"])
+def test_sdk_delete_attempts_and_the_lease(state_store, monkeypatch, operation, outcome):
+    key = "raw/a"
     state_store.put(key, b"preserve")
     [obj] = state_store.list_objects("raw/")
     clock = [T0]
@@ -285,20 +287,41 @@ def test_sdk_retry_rechecks_the_delete_window(state_store, monkeypatch, operatio
     lease = manager.acquire("local/one")
     attempts = []
 
-    def time_out(**kwargs):
-        attempts.append(clock[0])
+    def run_short():
         clock[0] = lease.expires_at - timedelta(seconds=30)
+
+    def time_out_once(**kwargs):
+        attempts.append(clock[0])
+        if len(attempts) > 1:
+            return
+        if outcome == "retry_refused":
+            run_short()
         raise EndpointConnectionError(endpoint_url="https://private.example.invalid")
 
+    events = state_store._client.meta.events
+    if outcome == "refused_before_first_send":
+        events.register(f"before-parameter-build.s3.{operation}", lambda **kwargs: run_short())
     # Runs after the store's own guard, standing in for a first attempt that fails on the wire.
-    state_store._client.meta.events.register_first(f"before-send.s3.{operation}", time_out)
+    events.register_first(f"before-send.s3.{operation}", time_out_once)
     monkeypatch.setattr("botocore.endpoint.time.sleep", lambda seconds: None)
     if operation == "DeleteObject":
         monkeypatch.setattr(state_store, "delete_objects", None)
-    with manager.maintain(lease) as check, pytest.raises(LeaseError, match="剩余时间不足"):
-        list(delete_retired_objects(state_store, [obj], check, check.require_remaining))
-    assert len(attempts) == 1  # The retry is refused before it reaches the wire.
-    assert state_store.get(key)[0] == b"preserve"
+
+    def delete(check):
+        return list(delete_retired_objects(state_store, [obj], check, check.require_remaining,
+                                           check.keep_until_expiry))
+
+    with manager.maintain(lease) as check:
+        if outcome == "retry_succeeds":
+            assert delete(check) == [([obj], 0)]
+        else:
+            with pytest.raises(LeaseError, match="剩余时间不足"):
+                delete(check)
+    assert state_store._delete_guard is None
+    assert len(attempts) == {"refused_before_first_send": 0, "retry_refused": 1, "retry_succeeds": 2}[outcome]
+    assert state_store.exists(key) is (outcome != "retry_succeeds")
+    manager.release(lease.holder, lease.token)
+    assert manager.status()["held"] is (outcome != "refused_before_first_send")
 
 
 def test_retired_object_boundary_rejects_coordination_keys_and_checks_lease():
