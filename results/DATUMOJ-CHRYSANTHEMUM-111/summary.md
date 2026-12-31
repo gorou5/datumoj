@@ -13,14 +13,21 @@
 ## 验证
 - 改代码前运行回归文件：4 个失败、3 个通过（通过的是要求 3 的“不加类别”用例，改前本来就不加）。
 - 改后：`make check T="tests/test_cloud_run.py tests/regressions/test_audit_chrysanthemum_111.py"` 104 个通过；`make lint` 通过。
-- 全量命令：7255 通过、2 失败、1 deselect。失败的是 `tests/regressions/test_audit_130.py` 与 `test_audit_138.py` 里对 `categories` 的精确相等断言（旧值 `{"http_error": 1}`，改后多出 `http_503` / `http_404`）；两个文件不在本任务 scope，未改。
+- 全量命令：7255 通过、2 失败、1 deselect。失败的是 `tests/regressions/test_audit_130.py` 与 `test_audit_138.py` 里对 `categories` 的精确相等断言（旧值 `{"http_error": 1}`，改后多出 `http_503` / `http_404`）；协调方同意后把这两个文件加入 scope 并更新这两处断言（见下）。更新后的全量命令由协调方运行。
 
 ## 变更文件
 - `src/datumoj/rikolto/cloud.py`
 - `tests/regressions/test_audit_chrysanthemum_111.py`（新增）
 - `results/DATUMOJ-CHRYSANTHEMUM-111/summary.md`（新增）
+- `tests/regressions/test_audit_130.py`、`tests/regressions/test_audit_138.py`（各改一处断言）
 
-已有测试未改。
+## 改过的已有测试
+原因相同：这两个用例经本地服务器真实抓到 HTTP 错误，按要求 1 类别里必然多出对应状态码。仍用精确相等，其他内容未动。
+
+| 位置 | 旧断言 | 新断言 |
+|---|---|---|
+| `test_audit_130.py:22` | `{"http_error": 1}` | `{"http_error": 1, "http_503": 1}` |
+| `test_audit_138.py:245` | `{"http_error": 1}` | `{"http_error": 1, "http_404": 1}` |
 
 ## 未核对
 - 没有请求真实来源；`jp-abr` 实际返回的状态码要等下一次云端运行才能看到。
