@@ -4,14 +4,17 @@
 
 1. **发送前检查**：清理里每个删除请求的每次 HTTP 尝试（含 SDK 重试，挂在 botocore 的
    `before-send.s3.DeleteObject(s)` 上）发出前，要求 `现在 + 上限 < 租约到期时间`。先读远端租约，再取当前时间。
-2. **结果不明不释放**：同一次删除调用发生过重试（含重试成功、重试被第 1 步拒绝），或删除抛出 `ContractError` 时，
-   记下本租约：心跳停止续租，`release` 核对归属后直接返回、不写 released，别人要等到期才能接管。
+2. **结果不明不释放**：同一次删除调用发生过重试（含重试成功、重试被第 1 步拒绝），或删除抛出 `ContractError`、
+   `KeyboardInterrupt`、`SystemExit` 时（异常照常上抛），记下本租约：心跳停止续租，`release` 核对归属后直接返回、不写 released，别人要等到期才能接管。
 
 第 1 步只限制“什么时候可以开始发”，不保证请求返回时服务端已经处理完；靠第 2 步把接管推迟到到期之后。
 不依赖 DELETE `If-Match`。
 
 照常释放的情况：第一次尝试发出前就被剩余时间检查拒绝；`PreconditionFailed`（没有修改对象）；
-`ContractError` 之外的异常（`tests/test_cloud_run.py` 要求 `OSError` 后租约已释放）。
+上面三类之外的异常（`tests/test_cloud_run.py` 要求 `OSError` 后租约已释放）。
+
+中断怎么到达：生产环境取消工作流时信号到不了 Python（runner 只向入口 shell 发信号，最后用 `SIGKILL`），
+进程直接结束、没有释放，租约自然到期；终端里直接运行时按 Ctrl-C 现在也会保留租约。
 
 服务端明确拒绝（如 403）：S3 适配层把拒绝响应和超时都转成同一个 `ContractError`，这里分不清，一并保留。
 
@@ -44,6 +47,7 @@
 | 3 原行为不变 | 租期、续租间隔、接管条件未改；普通 `check()` 不受上限影响 | `::test_request_sent_with_enough_time_finishes_before_takeover`、`test_lease.py::test_delete_window_requires_more_than_the_margin`、`::test_healthy_heartbeat_always_leaves_room_for_a_delete` |
 | 4 回归测试离线 | 内存假存储和假时钟 | `tests/regressions/test_audit_chrysanthemum_113.py` |
 | 超时后释放：接管被拒，到期后可接管，旧请求落地后新代次能无缓存恢复 | 批量、逐个各一条 | `::test_unknown_delete_result_keeps_the_lease_until_expiry` |
+| 删除在途时 Ctrl-C 或退出：同样保留租约 | `KeyboardInterrupt`、`SystemExit` × 批量、逐个 | `::test_unknown_delete_result_keeps_the_lease_until_expiry` |
 | 结果明确时照常释放 | `OSError`、`PreconditionFailed` | `::test_delete_with_a_definite_outcome_still_releases` |
 | 重试成功 / 重试被拒 / 首次发送前被拒 | moto，两种删除操作；并检查 `_delete_guard` 已复位 | `test_state_s3.py::test_sdk_delete_attempts_and_the_lease` |
 | 保留后不续租、不释放，归属仍核对 | | `test_lease.py::test_kept_lease_is_neither_renewed_nor_released` |
@@ -58,12 +62,16 @@
 - 保留租约后最长约 5 分钟内，下一轮会因“写入租约已占用”跳过。
 - 重试成功后清理继续删，但不再续租；清理和其后的步骤须在到期前完成，否则停下。
 
+## 后续建议
+
+- 租约被有意保留时没有任何日志；重试成功后下一轮因“写入租约已占用”跳过，看不出原因。
+  建议在收尾处记一条固定代码（`cloud.py` 不在本任务 scope）。
+
 ## 没覆盖的风险
 
 - 服务端在客户端放弃后、租约到期后才执行该请求。
 - 超时只限单步：域名解析出多个地址时每个地址各算一次连接超时，经代理还有额外握手，
   `read_timeout` 是单次读而非总时长；实际单次尝试可能超过 90 秒。
-- 删除请求在途时进程被中断（`KeyboardInterrupt`、任务取消信号），不属于上面两种触发条件，退出时仍会释放租约。
 - 进程在检查与发送之间被挂起（休眠、虚拟机暂停）超过剩余时间。
 - 依赖两台机器时钟大致一致（原租约机制同样依赖）。
 - 只验证了假存储和 moto，没有访问 R2。
