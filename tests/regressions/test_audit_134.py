@@ -5,7 +5,7 @@ import json
 import sqlite3
 import sys
 from contextlib import closing, contextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -170,7 +170,14 @@ def test_retention_matches_legacy_and_uses_two_queries(archive, monkeypatch):
 
 def test_rollback_removes_marker_and_remarking_restarts_protection(archive, monkeypatch):
     snap = record(archive, "entry")
-    original = archive.manager.push()  # Simulate an unmarked legacy generation.
+    class Pinned(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return T0
+
+    with monkeypatch.context() as first_push:  # The real clock would date it after every marker.
+        first_push.setattr(state_module, "datetime", Pinned)
+        original = archive.manager.push()  # Simulate an unmarked legacy generation.
     publish(archive, T0 + 7 * DAY - RETENTION_WINDOW, monkeypatch)
     # Restore the unmarked manifest exactly as a rollback would, then publish forward.
     target = archive.root / "rollback"
